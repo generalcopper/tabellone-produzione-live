@@ -2,7 +2,7 @@
 const { createHash } = require('node:crypto');
 const os = require('node:os');
 
-const VERSION = '2026-11-29-production-totals';
+const VERSION = '2026-11-29-liquid-pieces';
 const LOCAL_AI = 'http://127.0.0.1:11434/api/chat';
 const LOCAL_HEALTH = 'http://127.0.0.1:11435/health';
 const VARIANTS = 64;
@@ -55,10 +55,17 @@ function productionWords(summary) {
   if (!summary || !integer(summary.productCount)) return null;
   const n = integer(summary.productCount);
   const number = value => new Intl.NumberFormat('it-IT', { maximumFractionDigits: 3, useGrouping: true }).format(value);
-  const totals = (summary.totals || []).filter(row => Number.isFinite(row.qty) && row.qty >= 0).map(row => {
-    const unit = String(row.unit || 'unità');
-    const label = unit === 'pz' ? (row.qty === 1 ? 'pezzo' : 'pezzi') : unit === 'l' ? (row.qty === 1 ? 'litro' : 'litri') : unit;
-    return number(row.qty) + ' ' + label;
+  const amounts = new Map();
+  for (const row of summary.totals || []) {
+    if (!Number.isFinite(row.qty) || row.qty < 0) continue;
+    // Linea liquidi: the owner confirmed that its legacy kg label represents
+    // pieces in this production overview. This changes wording only, not data.
+    const unit = row.unit === 'kg' ? 'pz' : String(row.unit || 'unità');
+    amounts.set(unit, (amounts.get(unit) || 0) + row.qty);
+  }
+  const totals = [...amounts].map(([unit, qty]) => {
+    const label = unit === 'pz' ? (qty === 1 ? 'pezzo' : 'pezzi') : unit === 'l' ? (qty === 1 ? 'litro' : 'litri') : unit;
+    return number(qty) + ' ' + label;
   });
   const joined = totals.length > 1 ? totals.slice(0, -1).join(', ') + ' e ' + totals.at(-1) : totals[0];
   const missing = integer(summary.undefinedQuantity);

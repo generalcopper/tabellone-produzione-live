@@ -342,3 +342,15 @@ pubblicati coincidono con il repository. Gli eventi sono aggiunte di prodotti
 e variazioni di quantità/unità della coda visibile, non il semplice riordino
 o la risincronizzazione. La fotografia coerente delle 18:24 Europe/Rome
 contiene 5 prodotti, 1.920 pezzi e 600 kg, senza quantità mancanti.
+
+
+### Interpretazione operativa dei kg sulla linea — 29/11/2026
+
+Su indicazione esplicita del titolare, nel riepilogo WhatsApp della linea
+liquidi le quantità etichettate kg rappresentano pezzi e si sommano a pz.
+La versione `2026-11-29-liquid-pieces` applica questa regola soltanto al testo
+della linea liquidi: la fotografia corrente di 1.920 pz + 600 kg diventa
+5 prodotti da produrre, per un totale di 2.520 pezzi. I documenti di produzione,
+le unità in archivio e gli altri canali non sono modificati. Eventuali altre
+unità restano distinte. Verificati i 14 test del testo su Mac mini e NUC,
+comprese tutte le varianti e la conservazione dei totali nella scelta IA.
