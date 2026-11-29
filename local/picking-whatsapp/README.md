@@ -319,3 +319,26 @@ abilitati (Ludovico e Imad), con etichetta di prova e fotografia attuale:
 8 ordini FBM, nessuna preparazione FBA aperta, nessuna anomalia rilevata.
 Entrambi gli invii risultano consegnati il 29/11 alle 18:05 Europe/Rome.
 La prova non ha modificato gli eventi o la pianificazione ordinaria.
+
+
+### Totali colloquiali della linea liquidi — 29/11/2026
+
+La versione `2026-11-29-production-totals` conserva nel testo colloquiale il
+numero di prodotti distinti e le quantità totali del riepilogo completo già
+calcolato dal produttore. Non conta le sole righe visibili o i numeri ordine.
+Le unità diverse restano separate; pz e l diventano pezzi e litri nel messaggio.
+Quando alcune quantità mancano, il testo qualifica i totali come già definiti
+e segnala quante quantità sono ancora da definire. Un riepilogo non valido
+non produce numeri inventati. Nessuna lettura periodica aggiuntiva.
+
+La scelta dell'IA locale conserva gli stessi numeri in tutte le 64 varianti;
+i dati reali non sono inclusi nella richiesta al modello. Verificati singolare,
+unità miste, decimali, liste troncate e quantità mancanti; 26 test del worker
+superati, inclusi i 14 del testo eseguiti anche sul NUC. Il test UI non è
+pertinente a questo rilascio e sul Mac mini richiede Playwright non installato.
+
+Verificata sul cloud la funzione attiva `pickingEmailWrite`: i sorgenti
+pubblicati coincidono con il repository. Gli eventi sono aggiunte di prodotti
+e variazioni di quantità/unità della coda visibile, non il semplice riordino
+o la risincronizzazione. La fotografia coerente delle 18:24 Europe/Rome
+contiene 5 prodotti, 1.920 pezzi e 600 kg, senza quantità mancanti.

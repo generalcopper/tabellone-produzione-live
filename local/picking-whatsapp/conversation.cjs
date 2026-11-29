@@ -2,7 +2,7 @@
 const { createHash } = require('node:crypto');
 const os = require('node:os');
 
-const VERSION = '2026-11-29-explicit-work-types';
+const VERSION = '2026-11-29-production-totals';
 const LOCAL_AI = 'http://127.0.0.1:11434/api/chat';
 const LOCAL_HEALTH = 'http://127.0.0.1:11435/health';
 const VARIANTS = 64;
@@ -24,6 +24,50 @@ function firstName(user = {}, directory = [], settings = {}) {
   }
   return '';
 }
+function productionSummary(overview) {
+  const match = /^Totale: \*(.+)\*$/.exec(overview);
+  if (!match) return null;
+  let productCount = null, undefinedQuantity = 0;
+  const totals = [];
+  for (const part of match[1].split(' · ')) {
+    const products = /^(\d[\d.]*) prodott[oi]$/.exec(part);
+    if (products) {
+      if (productCount !== null) return null;
+      productCount = integer(products[1]);
+      if (!productCount) return null;
+      continue;
+    }
+    if (/^\d[\d.]* ordin[ei]$/.test(part)) continue;
+    const missing = /^(\d[\d.]*) quantità da definire$/.exec(part);
+    if (missing) {
+      if (undefinedQuantity || !integer(missing[1])) return null;
+      undefinedQuantity = integer(missing[1]); continue;
+    }
+    const total = /^(\d+(?:\.\d{3})*(?:,\d{1,3})?) ([\p{L}][\p{L} ./%-]{0,29})$/u.exec(part);
+    if (!total) return null;
+    const qty = Number(total[1].replace(/\./g, '').replace(',', '.'));
+    if (!Number.isFinite(qty) || qty < 0 || qty > Number.MAX_SAFE_INTEGER) return null;
+    totals.push({ qty, unit: total[2] });
+  }
+  return productCount && (totals.length || undefinedQuantity) ? { productCount, totals, undefinedQuantity } : null;
+}
+function productionWords(summary) {
+  if (!summary || !integer(summary.productCount)) return null;
+  const n = integer(summary.productCount);
+  const number = value => new Intl.NumberFormat('it-IT', { maximumFractionDigits: 3, useGrouping: true }).format(value);
+  const totals = (summary.totals || []).filter(row => Number.isFinite(row.qty) && row.qty >= 0).map(row => {
+    const unit = String(row.unit || 'unità');
+    const label = unit === 'pz' ? (row.qty === 1 ? 'pezzo' : 'pezzi') : unit === 'l' ? (row.qty === 1 ? 'litro' : 'litri') : unit;
+    return number(row.qty) + ' ' + label;
+  });
+  const joined = totals.length > 1 ? totals.slice(0, -1).join(', ') + ' e ' + totals.at(-1) : totals[0];
+  const missing = integer(summary.undefinedQuantity);
+  return {
+    one: n === 1, products: n === 1 ? 'un prodotto' : number(n) + ' prodotti',
+    total: joined ? ', per un totale' + (missing ? ' già definito' : '') + ' di ' + joined : '',
+    missing: missing ? (missing === 1 ? 'Una quantità è ancora da definire.' : 'Restano ' + number(missing) + ' quantità da definire.') : '',
+  };
+}
 function noticeContext(delivery, account = {}, settings = {}) {
   if (delivery.kind === 'test') return null;
   const channel = ['FBM', 'FBA', 'WRITE'].includes(delivery.channel) ? delivery.channel : 'GENERAL';
@@ -34,7 +78,8 @@ function noticeContext(delivery, account = {}, settings = {}) {
   const overview = lines[0] === headings[channel] && /^Totale: \*/.test(lines[1] || '') ? lines[1] : '';
   const match = channel === 'FBM' ? overview.match(/^Totale: \*(\d[\d.]*) ordin[ei](?: ·|\*)/) : null;
   return { version: 1, channel, name: firstName(account.user, account.directory, settings),
-    pendingOrders: match ? integer(match[1]) : null };
+    pendingOrders: match ? integer(match[1]) : null,
+    ...(channel === 'WRITE' ? { production: productionSummary(overview) } : {}) };
 }
 function selectIndex(seed, length) {
   return createHash('sha256').update(String(seed)).digest().readUInt32BE(0) % length;
@@ -63,6 +108,7 @@ function messageParts(context, now = Date.now(), variant = 0) {
   const greeting = name ? `Ciao ${name},` : 'Ciao,';
   const n = integer(context.pendingOrders);
   const count = n ? new Intl.NumberFormat('it-IT').format(n) : '';
+  const production = productionWords(context.production);
   const work = {
     FBM: n === 1 ? [
       'c’è un ordine FBM in sospeso da preparare.', 'abbiamo ancora un ordine FBM da preparare.',
@@ -78,7 +124,12 @@ function messageParts(context, now = Date.now(), variant = 0) {
       'ci sono spedizioni Amazon FBA da preparare.', 'abbiamo delle spedizioni Amazon FBA da preparare.',
       'ti aggiorno: c’è lavoro da preparare per le spedizioni Amazon FBA.', 'ci aspettano delle spedizioni Amazon FBA da preparare.',
     ],
-    WRITE: [
+    WRITE: production ? [
+      (production.one ? 'c’è ' : 'ci sono ') + production.products + ' da produrre sulla linea liquidi automatica' + production.total + '.',
+      'ti aggiorno sulla linea liquidi automatica: ' + (production.one ? 'c’è ' : 'ci sono ') + production.products + ' da produrre' + production.total + '.',
+      'abbiamo ' + production.products + ' da produrre sulla linea liquidi automatica' + production.total + '.',
+      'sulla linea liquidi automatica ' + (production.one ? 'ci aspetta ' : 'ci aspettano ') + production.products + ' da produrre' + production.total + '.',
+    ] : [
       'ci sono prodotti da produrre sulla linea liquidi automatica.',
       'ti aggiorno sulla linea liquidi automatica: ci sono prodotti da produrre.',
       'abbiamo prodotti da produrre sulla linea liquidi automatica.',
@@ -107,7 +158,8 @@ function messageParts(context, now = Date.now(), variant = 0) {
   if (channel === 'WRITE') closing = ['Procediamo con la produzione, grazie!', 'Buon lavoro!', 'Portiamoci avanti con la produzione, grazie.', 'Grazie, procediamo con la produzione.', 'Bene, mettiamoci al lavoro.', 'Procediamo con la produzione. Buon lavoro!', 'Possiamo portare avanti la produzione, grazie.', 'Proseguiamo con la produzione. Grazie!'][Math.floor(variant / 8) % 8];
   const operational = operationalNote(context);
   if (operational) closing = ['Teniamone conto prima di confermare le spedizioni.', 'Verifichiamo questi punti prima di completare le preparazioni.', 'Facciamo queste verifiche prima di confermare la spedizione.', 'Controlliamo questi punti e organizziamo il lavoro di conseguenza.'][Math.floor(variant / 8) % 4];
-  const facts = [greeting, work[channel][variant % 4], ...(operational ? [operational] : []), ...(pickup ? [pickup] : [])];
+  const productionNote = channel === 'WRITE' ? (production ? production.missing : 'Non ho un totale verificato di prodotti e quantità.') : '';
+  const facts = [greeting, work[channel][variant % 4], ...(productionNote ? [productionNote] : []), ...(operational ? [operational] : []), ...(pickup ? [pickup] : [])];
   return { text: [...facts, closing].join(' '), facts };
 }
 function fallbackText(context, now = Date.now(), seed = '') {
@@ -138,7 +190,7 @@ function createComposer({ fetchImpl = fetch, clock = Date.now, freeMemory = os.f
           // Use the installed model with its existing CPU/thread limits. A tiny
           // constrained choice prevents this small model from inventing any fact.
           // No employee name, telephone, product, order number or quantity is sent.
-          const styles = choices.map((choice, id) => ({ id, testo: messageParts({ ...context, name: 'Nome', pendingOrders: null, operations: context.operations ? { ...context.operations, issues: (context.operations.issues || []).map(issue => ({ code: issue.code, product: 'un prodotto' })) } : undefined }, clock(), choice).text.replace(/\d+/g, 'ORARIO') }));
+          const styles = choices.map((choice, id) => ({ id, testo: messageParts({ ...context, name: 'Nome', pendingOrders: null, production: undefined, operations: context.operations ? { ...context.operations, issues: (context.operations.issues || []).map(issue => ({ code: issue.code, product: 'un prodotto' })) } : undefined }, clock(), choice).text.replace(/\d+/g, 'ORARIO') }));
           const response = await fetchImpl(LOCAL_AI, { method: 'POST', headers: { 'Content-Type': 'application/json' },
             signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify({
               model: 'qwen3:4b', stream: false, think: false, keep_alive: -1,

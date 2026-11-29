@@ -123,3 +123,39 @@ test('stock, cross-channel claims and missing data stay conversational and survi
   assert.match(unavailable, /Non riesco a verificare le scorte/);
   assert.doesNotMatch(unavailable, /non bastano|tutto disponibile/);
 });
+
+test('liquid production uses complete overview counts and separate units in all variants', () => {
+  const text='*Linea liquidi · Da produrre*\nTotale: *2 ordini · 3 prodotti · 1.000 pz · 12,5 kg · 200 l*\n\n1. Row\n… 80 voci non riportate.';
+  const context=noticeContext({kind:'notice',channel:'WRITE',text},{user:{displayName:'Ludovico'}});
+  assert.equal(context.production.productCount,3);
+  assert.deepEqual(context.production.totals,[{qty:1000,unit:'pz'},{qty:12.5,unit:'kg'},{qty:200,unit:'l'}]);
+  for(let v=0;v<64;v++) {
+    const s=messageParts(context,morning,v).text;
+    assert.match(s,/3 prodotti da produrre/); assert.match(s,/linea liquidi automatica/);
+    assert.match(s,/totale di 1\.000 pezzi, 12,5 kg e 200 litri/);
+    assert.doesNotMatch(s,/ordin[ei]|BRT|Amazon|preparazion|80|1\.212/);
+  }
+});
+test('liquid singular, partial totals and missing quantities are explicit without inventing zero', () => {
+  const make = total => noticeContext({kind:'notice',channel:'WRITE',text:'*Linea liquidi · Da produrre*\nTotale: *'+total+'*'});
+  assert.match(messageParts(make('1 prodotto · 1 l'),morning).text,/un prodotto da produrre.*totale di 1 litro/);
+  const partial=messageParts(make('3 prodotti · 25,5 kg · 1 quantità da definire'),morning).text;
+  assert.match(partial,/totale già definito di 25,5 kg/);assert.match(partial,/Una quantità è ancora da definire/);
+  const unknown=messageParts(make('2 prodotti · 2 quantità da definire'),morning).text;
+  assert.match(unknown,/2 prodotti da produrre/);assert.match(unknown,/Restano 2 quantità da definire/);assert.doesNotMatch(unknown,/totale di 0/);
+  for(const total of ['3 prodotti · -1 pz','3 prodotti · 1,2,3 kg','2 ordini · 30 pz','3 prodotti · 1e9 pz','3 prodotti · 2 prodotti · 1 pz']) {
+    assert.equal(make(total).production,null);
+  }
+  assert.equal(noticeContext({kind:'notice',channel:'WRITE',text:'Other\nTotale: *9 prodotti · 999 pz*'}).production,null);
+});
+test('local AI choice preserves production totals without receiving any real quantities', async () => {
+  let sent;
+  const compose=createComposer({...base,fetchImpl:async(url,opts)=>{
+    if(url.endsWith('/health'))return healthy;
+    sent=opts.body;return modelReply({choice:2});
+  }});
+  const context=noticeContext({kind:'notice',channel:'WRITE',text:'*Linea liquidi · Da produrre*\nTotale: *7 prodotti · 2.345 pz*'},{user:{displayName:'Ludovico'}});
+  const result=await compose({text:'fallback',conversation:context},{id:'production'});
+  assert.match(result,/7 prodotti da produrre/);assert.match(result,/2\.345 pezzi/);
+  assert.doesNotMatch(sent,/2345|2\.345|7 prodotti|Ludovico/);
+});
