@@ -302,3 +302,20 @@ a dipendenti. Lettura reale del 29/11: 140 documenti inventario, 8 ordini FBM,
 8 prodotti richiesti senza anomalie e nessuna preparazione FBA ancora aperta.
 Rilascio limitato a `functions:picking-whatsapp` e al solo worker WhatsApp.
 Hosting, produttori email, motore vocale, runtime Ollama e VM non modificati.
+
+
+### Tipi di lavoro espliciti — 29/11/2026
+
+Il worker `2026-11-29-explicit-work-types` indica sempre «ordini FBM»,
+«spedizioni Amazon FBA» oppure «prodotti da produrre sulla linea liquidi
+automatica». Anche le chiusure della linea liquidi parlano di produzione.
+Le 64 varianti, inclusi singolare e conteggio FBM sconosciuto, sono verificate
+nel test del modulo condiviso da NUC e backend; la scelta locale dell'IA e
+il testo di riserva mantengono la stessa distinzione.
+
+Prima di questa correzione, su richiesta esplicita del titolare, è stata
+inviata una sola simulazione delle ore 8 del 30/11 ai due destinatari già
+abilitati (Ludovico e Imad), con etichetta di prova e fotografia attuale:
+8 ordini FBM, nessuna preparazione FBA aperta, nessuna anomalia rilevata.
+Entrambi gli invii risultano consegnati il 29/11 alle 18:05 Europe/Rome.
+La prova non ha modificato gli eventi o la pianificazione ordinaria.

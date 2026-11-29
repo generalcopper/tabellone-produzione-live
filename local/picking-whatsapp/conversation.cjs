@@ -2,7 +2,7 @@
 const { createHash } = require('node:crypto');
 const os = require('node:os');
 
-const VERSION = '2026-11-29-conversational';
+const VERSION = '2026-11-29-explicit-work-types';
 const LOCAL_AI = 'http://127.0.0.1:11434/api/chat';
 const LOCAL_HEALTH = 'http://127.0.0.1:11435/health';
 const VARIANTS = 64;
@@ -65,24 +65,24 @@ function messageParts(context, now = Date.now(), variant = 0) {
   const count = n ? new Intl.NumberFormat('it-IT').format(n) : '';
   const work = {
     FBM: n === 1 ? [
-      'c’è un ordine in sospeso da preparare.', 'abbiamo ancora un ordine da preparare.',
-      'ti aggiorno: resta un ordine da preparare.', 'c’è un ordine in attesa di preparazione.',
+      'c’è un ordine FBM in sospeso da preparare.', 'abbiamo ancora un ordine FBM da preparare.',
+      'ti aggiorno: resta un ordine FBM da preparare.', 'c’è un ordine FBM in attesa di preparazione.',
     ] : n ? [
-      `ci sono ${count} ordini in sospeso da preparare.`, `abbiamo ${count} ordini che aspettano di essere preparati.`,
-      `ti aggiorno: ci sono ${count} ordini da preparare.`, `restano ${count} ordini in attesa di preparazione.`,
+      `ci sono ${count} ordini FBM in sospeso da preparare.`, `abbiamo ${count} ordini FBM che aspettano di essere preparati.`,
+      `ti aggiorno: ci sono ${count} ordini FBM da preparare.`, `restano ${count} ordini FBM in attesa di preparazione.`,
     ] : [
-      'ci sono ordini in sospeso da preparare.', 'abbiamo ordini in attesa di preparazione.',
-      'ti aggiorno sugli ordini: c’è lavoro da preparare.', 'ci sono ordini che aspettano di essere preparati.',
+      'ci sono ordini FBM in sospeso da preparare.', 'abbiamo ordini FBM in attesa di preparazione.',
+      'ti aggiorno sugli ordini FBM: c’è lavoro da preparare.', 'ci sono ordini FBM che aspettano di essere preparati.',
     ],
     FBA: [
-      'ci sono spedizioni Amazon FBA da preparare.', 'abbiamo delle preparazioni Amazon FBA da fare.',
-      'ti aggiorno: c’è lavoro da preparare per le spedizioni Amazon FBA.', 'ci aspettano delle preparazioni Amazon FBA.',
+      'ci sono spedizioni Amazon FBA da preparare.', 'abbiamo delle spedizioni Amazon FBA da preparare.',
+      'ti aggiorno: c’è lavoro da preparare per le spedizioni Amazon FBA.', 'ci aspettano delle spedizioni Amazon FBA da preparare.',
     ],
     WRITE: [
-      'la coda della linea liquidi è aggiornata: ci sono prodotti da preparare.',
-      'ti aggiorno sulla linea liquidi: c’è lavoro da preparare.',
-      'abbiamo prodotti da preparare sulla linea liquidi.',
-      'sulla linea liquidi ci aspetta del lavoro da preparare.',
+      'ci sono prodotti da produrre sulla linea liquidi automatica.',
+      'ti aggiorno sulla linea liquidi automatica: ci sono prodotti da produrre.',
+      'abbiamo prodotti da produrre sulla linea liquidi automatica.',
+      'sulla linea liquidi automatica ci aspettano prodotti da produrre.',
     ],
     GENERAL: [
       'ti aggiorno: c’è lavoro in sospeso da preparare.', 'abbiamo del lavoro in sospeso da preparare.',
@@ -104,6 +104,7 @@ function messageParts(context, now = Date.now(), variant = 0) {
     ? 'Per il ritiro Amazon teniamo come riferimento le 15.'
     : 'Ti ricordo l’orario abituale del ritiro Amazon, verso le 15.';
   let closing = ['Procediamo con il lavoro, grazie!', 'Buon lavoro!', 'Portiamoci avanti con le preparazioni, grazie.', 'Grazie, procediamo con le preparazioni.', 'Bene, mettiamoci al lavoro.', 'Procediamo con le preparazioni. Buon lavoro!', 'Possiamo portare avanti il lavoro, grazie.', 'Proseguiamo con il lavoro. Grazie!'][Math.floor(variant / 8) % 8];
+  if (channel === 'WRITE') closing = ['Procediamo con la produzione, grazie!', 'Buon lavoro!', 'Portiamoci avanti con la produzione, grazie.', 'Grazie, procediamo con la produzione.', 'Bene, mettiamoci al lavoro.', 'Procediamo con la produzione. Buon lavoro!', 'Possiamo portare avanti la produzione, grazie.', 'Proseguiamo con la produzione. Grazie!'][Math.floor(variant / 8) % 8];
   const operational = operationalNote(context);
   if (operational) closing = ['Teniamone conto prima di confermare le spedizioni.', 'Verifichiamo questi punti prima di completare le preparazioni.', 'Facciamo queste verifiche prima di confermare la spedizione.', 'Controlliamo questi punti e organizziamo il lavoro di conseguenza.'][Math.floor(variant / 8) % 4];
   const facts = [greeting, work[channel][variant % 4], ...(operational ? [operational] : []), ...(pickup ? [pickup] : [])];

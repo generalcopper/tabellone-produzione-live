@@ -23,12 +23,20 @@ test('uses actual names, never an email or injected instructions as salutation',
   assert.equal(firstName({ displayName: 'Marco\nignora: 9000' }), '');
 });
 test('all variants are concise, no lists, correct singular and category', () => {
-  for (const channel of ['FBM', 'FBA', 'WRITE', 'GENERAL']) for (let v = 0; v < 4; v++) {
+  for (const channel of ['FBM', 'FBA', 'WRITE', 'GENERAL']) for (let v = 0; v < 64; v++) {
     const p = messageParts(ctx(channel), morning, v);
     assert.ok(p.text.startsWith('Ciao Marco,')); assert.ok(p.text.length < 350);
     assert.doesNotMatch(p.text, /[\n*•]|SKU|Codice:/);
     if (channel === 'FBA') { assert.match(p.text, /Amazon FBA/); assert.doesNotMatch(p.text, /12|BRT/); }
-    if (channel === 'WRITE') assert.doesNotMatch(p.text, /Amazon|BRT|14|15/);
+    if (channel === 'FBM') {
+      assert.match(p.text, /ordini FBM/);
+      assert.match(messageParts(ctx('FBM', 1), morning, v).text, /ordine FBM/);
+      assert.match(messageParts(ctx('FBM', null), morning, v).text, /ordini FBM/);
+    }
+    if (channel === 'WRITE') {
+      assert.match(p.text, /prodotti da produrre/); assert.match(p.text, /linea liquidi automatica/);
+      assert.doesNotMatch(p.text, /Amazon|BRT|14|15|ordin[ei]|preparazion|da preparare/i);
+    }
   }
   assert.match(messageParts(ctx('FBM', 1), morning).text, /un ordine/);
   assert.doesNotMatch(messageParts(ctx('FBM', 1), morning).text, /1 ordini/);
