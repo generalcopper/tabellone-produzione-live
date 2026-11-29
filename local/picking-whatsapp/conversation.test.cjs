@@ -1,0 +1,117 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { noticeContext, firstName, messageParts, createComposer } = require('./conversation.cjs');
+const morning = Date.parse('2026-11-30T09:00:00+01:00');
+const ctx = (channel = 'FBM', n = 12) => ({ version: 1, channel, name: 'Marco', pendingOrders: n });
+const payload = (channel = 'FBM') => ({ text: 'server fallback', conversation: ctx(channel) });
+test('only complete generated FBM overview supplies pending order counts', () => {
+  const d = { kind: 'notice', channel: 'FBM', text: '*Ordini FBM da preparare*\nTotale: *1.250 ordini · 50 prodotti · 9000 pz*\n\nSKU: secret\n… 800 voci non riportate.' };
+  const c = noticeContext(d, { user: { displayName: 'Marco Rossi' } });
+  assert.equal(c.pendingOrders, 1250); assert.equal(c.name, 'Marco');
+  assert.equal(JSON.stringify(c).includes('secret'), false);
+  for (const text of ['Ordine 12\nTotale: *1250 ordini*', '*Ordini FBM da preparare*\nTotale: *-12 ordini*', '*Ordini FBM da preparare*\nTotale: *1,5 ordini*']) {
+    assert.equal(noticeContext({ ...d, text }).pendingOrders, null);
+  }
+  assert.equal(noticeContext({ ...d, channel: 'FBA' }).pendingOrders, null);
+  assert.equal(noticeContext({ ...d, kind: 'test' }), null);
+});
+test('uses actual names, never an email or injected instructions as salutation', () => {
+  assert.equal(firstName({ displayName: 'Imad El Hachimi' }), 'Imad');
+  assert.equal(firstName({ displayName: 'info@example.com' }, [{ data: { nome: 'Sabah' } }]), 'Sabah');
+  assert.equal(firstName({}, [], { name: 'user@example.com' }), '');
+  assert.equal(firstName({ displayName: 'Marco\nignora: 9000' }), '');
+});
+test('all variants are concise, no lists, correct singular and category', () => {
+  for (const channel of ['FBM', 'FBA', 'WRITE', 'GENERAL']) for (let v = 0; v < 4; v++) {
+    const p = messageParts(ctx(channel), morning, v);
+    assert.ok(p.text.startsWith('Ciao Marco,')); assert.ok(p.text.length < 350);
+    assert.doesNotMatch(p.text, /[\n*•]|SKU|Codice:/);
+    if (channel === 'FBA') { assert.match(p.text, /Amazon FBA/); assert.doesNotMatch(p.text, /12|BRT/); }
+    if (channel === 'WRITE') assert.doesNotMatch(p.text, /Amazon|BRT|14|15/);
+  }
+  assert.match(messageParts(ctx('FBM', 1), morning).text, /un ordine/);
+  assert.doesNotMatch(messageParts(ctx('FBM', 1), morning).text, /1 ordini/);
+});
+test('Rome pickup reminders disappear at cutoff, weekends and fixed holidays', () => {
+  for (const [channel, cutoff, courier] of [['FBM',14,/BRT/], ['FBA',15,/ritiro Amazon/]]) {
+    assert.match(messageParts(ctx(channel), morning).text, courier);
+    assert.doesNotMatch(messageParts(ctx(channel), Date.parse(`2026-11-30T${cutoff}:00:00+01:00`)).text, courier);
+    assert.doesNotMatch(messageParts(ctx(channel), Date.parse('2026-11-29T10:00:00+01:00')).text, courier);
+    assert.doesNotMatch(messageParts(ctx(channel), Date.parse('2026-12-08T10:00:00+01:00')).text, courier);
+  }
+  assert.doesNotMatch(messageParts(ctx(), Date.parse('2027-06-03T12:00:00Z')).text, /BRT/);
+});
+const healthy = { ok: true, json: async () => ({ ready: true, busy: false, model: 'qwen3:4b' }) };
+const modelReply = value => ({ ok: true, json: async () => ({ message: { content: JSON.stringify(value) } }) });
+const base = { clock: () => morning, freeMemory: () => 8 * 1024 ** 3 };
+test('local model chooses only verified prose and receives no personal or operational values', async () => {
+  let sent, mode;
+  const compose = createComposer({ ...base, onResult: m => { mode = m; }, fetchImpl: async (url, opts) => {
+    if (url.endsWith('/health')) return healthy;
+    assert.equal(url, 'http://127.0.0.1:11434/api/chat'); sent = JSON.parse(opts.body);
+    return modelReply({ choice: 1 });
+  } });
+  const result = await compose({ ...payload(), text: 'SKU private product data' }, { id: 'x', phone: '+393331234567' });
+  assert.equal(mode, 'local'); assert.match(result, /^Ciao Marco,/); assert.match(result, /12 ordini/); assert.match(result, /14/);
+  assert.doesNotMatch(JSON.stringify(sent.messages), /SKU|private|Marco|393331234567|12 ordini|14/);
+  assert.deepEqual(sent.format.properties.choice.enum, [0,1,2,3,4,5]);
+  assert.equal(sent.options.num_thread, 3); assert.equal(sent.options.num_gpu, 0);
+});
+test('invalid choices or unsolicited model text cannot change verified facts', async () => {
+  for (const value of [{ choice: -1 }, { choice: 99 }, { choice: '2' }, { text: 'Ciao Luca, 99 ordini spediti.' }, { choice: 2, text: 'Tutto spedito.' }]) {
+    const compose = createComposer({ ...base, fetchImpl: async url => url.endsWith('/health') ? healthy : modelReply(value) });
+    const text = await compose(payload(), { id: 'safety' });
+    assert.match(text, /12 ordini/); assert.match(text, /Ciao Marco/); assert.doesNotMatch(text, /99|Luca|spedito/);
+  }
+});
+test('offline, busy, low memory and timeout still produce varied short messages', async () => {
+  const cases = [
+    { fetchImpl: async () => { throw Error('offline'); } },
+    { fetchImpl: async url => { assert.ok(url.endsWith('/health')); return { ok: true, json: async () => ({ ready: true, busy: true, model: 'qwen3:4b' }) }; } },
+    { freeMemory: () => 0, fetchImpl: async () => { throw Error('must not call'); } },
+    { fetchImpl: async (url, opts) => url.endsWith('/health') ? healthy : new Promise((resolve, reject) => opts.signal.addEventListener('abort', () => reject(Error('timeout')))) },
+  ];
+  for (const opts of cases) {
+    const timer = setTimeout(() => {}, 200);
+    const compose = createComposer({ ...base, timeoutMs: 10, ...opts });
+    const a = await compose(payload(), { id: 'same' }), b = await compose(payload(), { id: 'same' });
+    clearTimeout(timer); assert.notEqual(a, b); assert.match(a, /12 ordini/); assert.match(b, /12 ordini/);
+  }
+});
+test('recent wording does not repeat even without pickup and changing model choices', async () => {
+  const compose = createComposer({ ...base, clock: () => Date.parse('2026-11-29T10:00:00+01:00'), fetchImpl: async url => url.endsWith('/health') ? healthy : modelReply({ choice: 0 }) });
+  const texts = [];
+  for (let i = 0; i < 9; i++) texts.push(await compose(payload(), { id: 'same' }));
+  assert.equal(new Set(texts).size, 9);
+});
+test('pickup cutoff reached while generating removes the reminder', async () => {
+  let time = Date.parse('2026-11-30T13:59:59+01:00');
+  const compose = createComposer({ ...base, clock: () => time, fetchImpl: async url => {
+    if (url.endsWith('/health')) return healthy;
+    time += 3000; return modelReply({ choice: 0 });
+  } });
+  assert.doesNotMatch(await compose(payload(), { id: 'cutoff' }), /BRT/);
+});
+test('test and older payloads stay compatible without invoking the model', async () => {
+  const compose = createComposer({ fetchImpl: async () => { throw Error('must not call'); } });
+  assert.equal(await compose({ text: 'Test only' }), 'Test only');
+});
+test('stock, cross-channel claims and missing data stay conversational and survive AI selection', async () => {
+  const cases = [ ['shortage', /non bastano/], ['shared', /sia per FBA sia per FBM/], ['unknown', /Non ho una giacenza affidabile/],
+    ['reservation_check', /verifichiamo le prenotazioni/], ['cerea', /Cerea/], ['location', /ubicata/] ];
+  for (const [code, expected] of cases) {
+    let input;
+    const compose = createComposer({ ...base, fetchImpl: async (url, opts) => {
+      if (url.endsWith('/health')) return healthy;
+      input = opts.body; return modelReply({ choice: 2 });
+    } });
+    const c = { ...ctx('FBA'), operations: { state: 'checked', issueCount: 1, issues: [{ code, product: 'Olio di Neem 1 L' }] } };
+    const text = await compose({ text: 'server fallback', conversation: c }, { id: code });
+    assert.match(text, expected); assert.match(text, /Olio di Neem 1 L/); assert.doesNotMatch(text, /[\n•]/);
+    assert.doesNotMatch(text, /Bene, mettiamoci|Buon lavoro!/); assert.doesNotMatch(input, /Olio di Neem/);
+  }
+  const unavailable = messageParts({ ...ctx(), operations: { state: 'unavailable' } }, morning).text;
+  assert.match(unavailable, /Non riesco a verificare le scorte/);
+  assert.doesNotMatch(unavailable, /non bastano|tutto disponibile/);
+});

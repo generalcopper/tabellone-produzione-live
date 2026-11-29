@@ -5,7 +5,7 @@ async function bounded(promise, ms) {
     timer = setTimeout(() => reject(Object.assign(new Error('Provider timeout'), { providerTimeout: true })), ms);
   })]); } finally { clearTimeout(timer); }
 }
-async function deliver({ job, journal, provider, api, onTimeout = async () => {} }) {
+async function deliver({ job, journal, provider, api, compose = async payload => payload.text, onTimeout = async () => {} }) {
   if (!journal.reserve(job.id, job.token)) return;
   try {
     const number = await bounded(provider.getNumberId(job.phone.replace(/^\+/, '')), 30000);
@@ -15,9 +15,15 @@ async function deliver({ job, journal, provider, api, onTimeout = async () => {}
     if (payload.phone !== job.phone || typeof payload.text !== 'string' || !payload.text) {
       journal.outcome(job.id, 'UNKNOWN'); return;
     }
+    let text = payload.text;
+    try { text = await compose(payload, job); } catch (_) { /* Verified server wording remains available. */ }
+    if (typeof text !== 'string' || !text.trim() || text.length > 6000 ||
+        (payload.expiresAt && Date.now() >= payload.expiresAt)) {
+      journal.outcome(job.id, 'UNKNOWN'); return;
+    }
     journal.sending(job.id);
     // No retry around sendMessage: a rejected promise can still mean WhatsApp accepted it.
-    const sent = await bounded(provider.sendMessage(number._serialized, payload.text, { sendSeen: false, linkPreview: false }), 60000);
+    const sent = await bounded(provider.sendMessage(number._serialized, text, { sendSeen: false, linkPreview: false }), 60000);
     if (sent?.id?._serialized) {
       journal.outcome(job.id, 'SENT', sent.id._serialized);
       journal.receipt?.(sent.id._serialized, sent.ack);

@@ -255,3 +255,50 @@ magazzino, 73 test Picking/monitor, 38 test notifiche/modelli/worker e collaudo
 UI headless su desktop e mobile. Verificati anche sintassi JavaScript, hash
 delle risorse e conservazione dei dati del dialogo in caso di conflitto.
 Il servizio locale era `READY` durante il controllo.
+
+
+## Avvisi colloquiali e controllo operativo — 29/11/2026
+
+Su richiesta del titolare il nuovo formato sostituisce gli elenchi descritti sopra.
+Ogni avviso saluta il destinatario per nome e riassume il lavoro in poche frasi.
+I dettagli di un prodotto compaiono soltanto quando servono a segnalare un problema.
+Il promemoria cita l'orario abituale BRT (14) o Amazon (15), in Europe/Rome,
+solo prima dell'orario, nei giorni feriali ed esclusi i festivi fissi. Non afferma
+che un ritiro sia stato prenotato, confermato o già eseguito.
+
+`operations.js` rilegge, prima del dispatch e con transazione di sola lettura,
+le preparazioni FBA, gli ordini FBM ancora aperti e la giacenza ufficiale.
+Usa gli stessi riepiloghi di Picking per escludere annullati, completati, quantità
+spedite e specchi Shopify. Il conteggio FBM è aggiornato; se il canale è vuoto,
+il vecchio promemoria viene annullato. Le letture avvengono solo per un avviso già
+in coda, senza nuovi timer o monitoraggi periodici.
+
+Gli SKU con lo stesso ASIN condividono il proprietario stock indicato dal cloud:
+le copie degli alias non vengono sommate. Il controllo distingue carenza fisica,
+scorte contese tra FBA e FBM, prenotazioni da riconciliare, giacenza sconosciuta,
+merce a Cerea e quantità FBA ancora da ubicare. La prenotazione dell'ordine
+stesso non è sottratta una seconda volta. Le anomalie di dati non diventano
+false dichiarazioni di scorta zero o di spedizione possibile. Nessun movimento,
+ordine, prenotazione, priorità o quantità viene modificato.
+
+Il NUC usa il modello già installato `qwen3:4b`. Poiché la riscrittura libera
+poteva inventare istruzioni, l'IA seleziona combinazioni di frasi già verificate
+tramite uno schema JSON vincolato; conteggi, nomi, problemi e orari sono inseriti
+dal programma. Ci sono fino a 64 combinazioni di tono e una memoria delle ultime
+8 formulazioni per destinatario/canale. All'IA arrivano solo formulazioni anonime.
+Controllo locale dello stato occupato, 3 thread CPU, nessuna GPU, nessun modello
+aggiuntivo o API IA cloud. Timeout breve e messaggio colloquiale di riserva se
+il modello è occupato o non disponibile. Le anomalie restano sempre nel testo.
+
+Il worker `2026-11-29-conversational` conserva deduplicazione, ricevute e scadenze.
+Il servizio di invio ed il backend restano compatibili durante il rilascio.
+Il ripristino dei soli file worker/deliver è disponibile nella cartella locale
+`data/backups/2026-11-29-conversational`; non contiene chiavi o sessioni.
+
+Verifiche: 29 test backend nell'emulatore isolato e 23 test del worker superati,
+questi ultimi eseguiti anche sul NUC. Simulazioni con il modello locale riuscite
+per FBM, FBA, linea liquidi e carenza prodotto; nessun messaggio di prova inviato
+a dipendenti. Lettura reale del 29/11: 140 documenti inventario, 8 ordini FBM,
+8 prodotti richiesti senza anomalie e nessuna preparazione FBA ancora aperta.
+Rilascio limitato a `functions:picking-whatsapp` e al solo worker WhatsApp.
+Hosting, produttori email, motore vocale, runtime Ollama e VM non modificati.

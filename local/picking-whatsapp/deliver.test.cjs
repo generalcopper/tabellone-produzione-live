@@ -6,6 +6,21 @@ const os = require('node:os');
 const path = require('node:path');
 const { Journal } = require('./journal.cjs');
 const { deliver } = require('./deliver.cjs');
+test('composed text is sent once and generation failure uses server wording', async () => {
+  for (const fails of [false, true]) {
+    const x = fixture(); let received;
+    x.provider.sendMessage = async (_, text) => { received = text; return { id: { _serialized: 'provider-id' } }; };
+    const compose = async () => { if (fails) throw Error('model offline'); return 'Ciao Marco, ci sono ordini da preparare.'; };
+    await deliver({ job, ...x, compose });
+    assert.equal(received, fails ? 'Test only' : 'Ciao Marco, ci sono ordini da preparare.');
+    assert.equal(x.journal.reports()[0].outcome, 'SENT'); x.journal.close();
+  }
+});
+test('an event expired during generation is never sent', async () => {
+  const x = fixture(); x.api = async () => ({ phone: job.phone, text: 'Test only', expiresAt: Date.now() - 1 });
+  await deliver({ job, ...x, compose: async () => 'Ciao, ci sono ordini da preparare.' });
+  assert.equal(x.count(), 0); assert.equal(x.journal.reports()[0].outcome, 'UNKNOWN'); x.journal.close();
+});
 const job = { id: 'example', token: 'token', phone: '+393331234567' };
 function fixture() {
   const journal = new Journal(':memory:'); let calls = 0;

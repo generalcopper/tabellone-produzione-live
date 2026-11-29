@@ -44,10 +44,50 @@ async function notice(id = 'fixture', patch = {}) {
     occurredAt: T.now(), createdAt: F.serverTimestamp(), envelopeHash: p.envelopeHash(mail), lastStatus: 'SUCCESS', ...patch });
   return mailId;
 }
+test('begin returns personalized concise wording and safe facts without changing the source or email', async () => {
+  users.get('worker').displayName = 'Marco Rossi';
+  await Promise.all(Array.from({ length: 12 }, (_, i) => db.doc('shopifyFbmOrders/order-' + i).set({ active: true, orderId: String(i), linesByLineId: { one: { sku: 'PRODUCT', reservedQty: 1 } } })));
+  await db.doc('amzInventory/concamarise/items/PRODUCT').set({ sku: 'PRODUCT', qty: 20, reservedQty: 12 });
+  const id = p.PREFIX + 'conversation';
+  const raw = '*Ordini FBM da preparare*\nTotale: *12 ordini · 15 prodotti · 200 pz*\n\nSKU: private-catalogue';
+  await db.doc(DELIVERIES + '/' + id).set({ producer: 2, kind: 'notice', status: 'PENDING', uid: 'worker',
+    phone: '+393331234567', revision: 1, text: raw, channel: 'FBM', noticeType: 'daily',
+    occurredAt: T.now(), expiresAt: T.fromMillis(Date.now() + p.TTL) });
+  const job = (await poll()).jobs[0];
+  const result = await service.worker({ action: 'begin', ...job });
+  assert.equal(result.conversation.name, 'Marco'); assert.equal(result.conversation.pendingOrders, 12);
+  assert.equal(result.conversation.operations.state, 'checked'); assert.equal(result.conversation.operations.issueCount, 0);
+  assert.match(result.text, /^Ciao Marco,/); assert.match(result.text, /12 ordini/);
+  assert.doesNotMatch(result.text, /SKU|private|prodotti|200|\n/);
+  assert.ok(result.expiresAt > Date.now());
+  assert.equal((await db.doc(DELIVERIES + '/' + id).get()).data().text, raw);
+  assert.equal((await db.collection('email').get()).size, 0);
+});
 test('API denies unauthenticated callers and non-admin role aliases', async () => {
   await assert.rejects(service.admin('', { action: 'status' }), e => e.status === 401);
   await db.doc('powderUsers/worker').update({ admin: true, role: 'admin' });
   await assert.rejects(service.admin('Bearer worker-token', { action: 'status' }), e => e.status === 403);
+});
+test('current stock shortage is included, partial FBM fulfillment deducted, and inventory stays untouched', async () => {
+  const order = { active: true, orderId: 'partial', linesByLineId: { a: { sku: 'PRODUCT', title: 'Olio di Neem 1 L', reservedQty: 20, shippedQty: 5, inventoryAppliedQty: 7 } } };
+  const stock = { sku: 'PRODUCT', qty: 10, reservedQty: 13 };
+  await db.doc('shopifyFbmOrders/partial').set(order);
+  await db.doc('amzInventory/concamarise/items/PRODUCT').set(stock);
+  await db.doc(DELIVERIES + '/stock-check').set({ producer: 2, kind: 'notice', status: 'PENDING', uid: 'worker', phone: '+393331234567',
+    revision: 1, text: '*Ordini FBM da preparare*\nTotale: *99 ordini · 1 prodotto · 99 pz*', channel: 'FBM', noticeType: 'daily', occurredAt: T.now(), expiresAt: T.fromMillis(Date.now() + p.TTL) });
+  const job = (await poll()).jobs[0], result = await service.worker({ action: 'begin', ...job });
+  assert.equal(result.conversation.pendingOrders, 1);
+  assert.equal(result.conversation.operations.issues[0].missing, 3);
+  assert.match(result.text, /Olio di Neem 1 L/); assert.match(result.text, /non bastano/);
+  assert.doesNotMatch(result.text, /99 ordini|SKU:/);
+  assert.deepEqual((await db.doc('amzInventory/concamarise/items/PRODUCT').get()).data(), stock);
+  assert.deepEqual((await db.doc('shopifyFbmOrders/partial').get()).data(), order);
+});
+test('a queued summary is cancelled when its current channel has no pending work', async () => {
+  await db.doc(DELIVERIES + '/finished-check').set({ producer: 2, kind: 'notice', status: 'PENDING', uid: 'worker', phone: '+393331234567',
+    revision: 1, text: '*Ordini FBM da preparare*\nTotale: *1 ordine · 1 prodotto · 1 pz*', channel: 'FBM', noticeType: 'daily', occurredAt: T.now(), expiresAt: T.fromMillis(Date.now() + p.TTL) });
+  const job = (await poll()).jobs[0];
+  assert.equal((await service.worker({ action: 'begin', ...job })).cancelled, true);
 });
 test('recipient saves use optimistic revisions and prevent duplicate numbers', async () => {
   await assert.rejects(admin({ action: 'setRecipient', uid: 'worker', phone: '+393331234567', enabled: true, revision: 0 }), e => e.status === 409);
@@ -135,7 +175,10 @@ test('email flag is independent from WhatsApp and direct producer jobs need no e
     phone: '+393331234567', revision: 1, noticeType: 'manual', sourcePath: '', text: 'Test only',
     occurredAt: T.now(), expiresAt: T.fromMillis(Date.now() + 60000) });
   const job = (await poll()).jobs[0]; assert.equal(job.id, 'direct');
-  assert.equal((await service.worker({ action: 'begin', ...job })).text, 'Test only');
+  const message = await service.worker({ action: 'begin', ...job });
+  assert.match(message.text, /^Ciao,/);
+  assert.equal(message.conversation.channel, 'GENERAL');
+  assert.equal((await db.collection('email').get()).size, 0);
 });
 test('read receipts are authenticated, monotonic, and apply only to the latest message', async () => {
   await notice('receipt'); const job = (await poll()).jobs[0];

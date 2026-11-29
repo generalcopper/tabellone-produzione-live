@@ -6,6 +6,8 @@ const { createHmac } = require('node:crypto');
 const { Journal } = require('./journal.cjs');
 const { deliver } = require('./deliver.cjs');
 const { reconcile } = require('./receipts.cjs');
+const { VERSION, createComposer } = require('./conversation.cjs');
+const compose = createComposer({ onResult: mode => log('wording_' + mode) });
 const root = process.env.PICKING_WA_ROOT || __dirname;
 const data = path.join(root, 'data');
 fs.mkdirSync(data, { recursive: true });
@@ -34,7 +36,7 @@ function log(event) {
   } catch (_) {}
 }
 function status() {
-  const value = { version: '1.0.0', state, pid: process.pid, updatedAt: new Date().toISOString(),
+  const value = { version: VERSION, state, pid: process.pid, updatedAt: new Date().toISOString(),
     bridgeLastSuccessAt: lastSuccess ? new Date(lastSuccess).toISOString() : null,
     freeMemoryMB: Math.round(os.freemem() / 1048576), memoryMB: Math.round(process.memoryUsage().rss / 1048576) };
   const temp = statusFile + '.tmp'; fs.writeFileSync(temp, JSON.stringify(value, null, 2)); fs.renameSync(temp, statusFile);
@@ -146,7 +148,7 @@ async function tick() {
   await reports();
   const result = await api({ action: 'poll', state });
   if (state === 'READY' && initialized && client && !underPressure) {
-    for (const job of (result.jobs || []).slice(0, 1)) await deliver({ job, journal, provider: client, api,
+    for (const job of (result.jobs || []).slice(0, 1)) await deliver({ job, journal, provider: client, api, compose,
       onTimeout: async () => { nextConnect = Date.now() + 120000; await disconnect('DISCONNECTED'); } });
     await reports();
     if (Date.now() - lastReceiptCheck > 60000 && state === 'READY' && client) {

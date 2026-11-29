@@ -1,0 +1,167 @@
+'use strict';
+const { createHash } = require('node:crypto');
+const os = require('node:os');
+
+const VERSION = '2026-11-29-conversational';
+const LOCAL_AI = 'http://127.0.0.1:11434/api/chat';
+const LOCAL_HEALTH = 'http://127.0.0.1:11435/health';
+const VARIANTS = 64;
+const clean = value => typeof value === 'string' ? value.normalize('NFC').trim() : '';
+const integer = value => {
+  const n = Number(String(value).replace(/\./g, ''));
+  return Number.isSafeInteger(n) && n > 0 && n <= 1000000 ? n : null;
+};
+function firstName(user = {}, directory = [], settings = {}) {
+  const profiles = directory.map(row => row.data || {});
+  const candidates = [user.displayName, ...profiles.flatMap(p => [p.firstName, p.nome, p.displayName, p.name]), settings.name];
+  for (const candidate of candidates) {
+    const name = clean(candidate);
+    if (!name || /[@\d\r\n:<>/]/.test(name) || !/^[\p{L}\p{M} '’.-]+$/u.test(name)) continue;
+    const first = name.split(/\s+/)[0];
+    if (first.length >= 2 && first.length <= 32 && !/^(utente|dipendente|admin|amministratore|test|info)$/i.test(first)) {
+      return first[0].toLocaleUpperCase('it-IT') + first.slice(1);
+    }
+  }
+  return '';
+}
+function noticeContext(delivery, account = {}, settings = {}) {
+  if (delivery.kind === 'test') return null;
+  const channel = ['FBM', 'FBA', 'WRITE'].includes(delivery.channel) ? delivery.channel : 'GENERAL';
+  const lines = String(delivery.text || '').replace(/\r/g, '').split('\n');
+  const headings = { FBM: '*Ordini FBM da preparare*', FBA: '*FBA da preparare*', WRITE: '*Linea liquidi · Da produrre*' };
+  // Only the generated overview is authoritative: never count truncated list rows,
+  // product quantities, shipment references or numbers embedded in product names.
+  const overview = lines[0] === headings[channel] && /^Totale: \*/.test(lines[1] || '') ? lines[1] : '';
+  const match = channel === 'FBM' ? overview.match(/^Totale: \*(\d[\d.]*) ordin[ei](?: ·|\*)/) : null;
+  return { version: 1, channel, name: firstName(account.user, account.directory, settings),
+    pendingOrders: match ? integer(match[1]) : null };
+}
+function selectIndex(seed, length) {
+  return createHash('sha256').update(String(seed)).digest().readUInt32BE(0) % length;
+}
+function operationalNote(context) {
+  const operations = context.operations;
+  if (!operations) return '';
+  if (operations.state !== 'checked') return 'Non riesco a verificare le scorte in questo momento: controlliamo le disponibilità prima di confermare le spedizioni.';
+  const issues = Array.isArray(operations.issues) ? operations.issues : [];
+  const target = context.channel === 'FBA' ? 'queste preparazioni Amazon FBA' : 'questi ordini FBM';
+  const notes = issues.slice(0, 2).map(issue => {
+    const product = String(issue.product || 'un prodotto').replace(/[\r\n<>*`•]/g, ' ').slice(0, 85);
+    if (issue.code === 'shortage') return `Attenzione: le scorte di ${product} non bastano per completare ${target}.`;
+    if (issue.code === 'shared') return `Attenzione: ${product} serve sia per FBA sia per FBM e la scorta non copre tutte le preparazioni.`;
+    if (issue.code === 'reservation_check') return `Per ${product} risultano più pezzi impegnati di quelli a magazzino: verifichiamo le prenotazioni.`;
+    if (issue.code === 'reservation_unknown') return `Per ${product} gli impegni di magazzino non sono chiari: verifichiamoli prima di confermare la disponibilità.`;
+    if (issue.code === 'cerea') return `Per ${product} una parte della merce risulta a Cerea: verifichiamo il trasferimento per completare la preparazione.`;
+    if (issue.code === 'location') return `Per ${product} la scorta c’è, ma non risulta tutta ubicata per il prelievo FBA: controlliamo dove si trova.`;
+    return `Non ho una giacenza affidabile per ${product}: verifichiamola prima di confermare la disponibilità.`;
+  });
+  if (operations.issueCount > notes.length) notes.push('Ci sono anche altri prodotti da verificare prima di completare le spedizioni.');
+  return notes.join(' ');
+}
+function messageParts(context, now = Date.now(), variant = 0) {
+  const name = firstName({ displayName: context.name });
+  const greeting = name ? `Ciao ${name},` : 'Ciao,';
+  const n = integer(context.pendingOrders);
+  const count = n ? new Intl.NumberFormat('it-IT').format(n) : '';
+  const work = {
+    FBM: n === 1 ? [
+      'c’è un ordine in sospeso da preparare.', 'abbiamo ancora un ordine da preparare.',
+      'ti aggiorno: resta un ordine da preparare.', 'c’è un ordine in attesa di preparazione.',
+    ] : n ? [
+      `ci sono ${count} ordini in sospeso da preparare.`, `abbiamo ${count} ordini che aspettano di essere preparati.`,
+      `ti aggiorno: ci sono ${count} ordini da preparare.`, `restano ${count} ordini in attesa di preparazione.`,
+    ] : [
+      'ci sono ordini in sospeso da preparare.', 'abbiamo ordini in attesa di preparazione.',
+      'ti aggiorno sugli ordini: c’è lavoro da preparare.', 'ci sono ordini che aspettano di essere preparati.',
+    ],
+    FBA: [
+      'ci sono spedizioni Amazon FBA da preparare.', 'abbiamo delle preparazioni Amazon FBA da fare.',
+      'ti aggiorno: c’è lavoro da preparare per le spedizioni Amazon FBA.', 'ci aspettano delle preparazioni Amazon FBA.',
+    ],
+    WRITE: [
+      'la coda della linea liquidi è aggiornata: ci sono prodotti da preparare.',
+      'ti aggiorno sulla linea liquidi: c’è lavoro da preparare.',
+      'abbiamo prodotti da preparare sulla linea liquidi.',
+      'sulla linea liquidi ci aspetta del lavoro da preparare.',
+    ],
+    GENERAL: [
+      'ti aggiorno: c’è lavoro in sospeso da preparare.', 'abbiamo del lavoro in sospeso da preparare.',
+      'ci sono preparazioni in sospeso.', 'c’è del lavoro in attesa di preparazione.',
+    ],
+  };
+  const channel = Object.hasOwn(work, context.channel) ? context.channel : 'GENERAL';
+  const values = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome',
+    weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', month: '2-digit', day: '2-digit' })
+    .formatToParts(now).map(part => [part.type, part.value]));
+  const minutes = Number(values.hour) * 60 + Number(values.minute);
+  const holiday = ['01-01','01-06','04-25','05-01','06-02','08-15','11-01','12-08','12-25','12-26'].includes(`${values.month}-${values.day}`);
+  const workingDay = !['Sat', 'Sun'].includes(values.weekday) && !holiday;
+  let pickup = '';
+  if (workingDay && channel === 'FBM' && minutes < 14 * 60) pickup = Math.floor(variant / 4) % 2
+    ? 'BRT passa di solito verso le 14, organizziamoci per quell’ora.'
+    : 'Ti ricordo che BRT passa di solito verso le 14.';
+  if (workingDay && channel === 'FBA' && minutes < 15 * 60) pickup = Math.floor(variant / 4) % 2
+    ? 'Per il ritiro Amazon teniamo come riferimento le 15.'
+    : 'Ti ricordo l’orario abituale del ritiro Amazon, verso le 15.';
+  let closing = ['Procediamo con il lavoro, grazie!', 'Buon lavoro!', 'Portiamoci avanti con le preparazioni, grazie.', 'Grazie, procediamo con le preparazioni.', 'Bene, mettiamoci al lavoro.', 'Procediamo con le preparazioni. Buon lavoro!', 'Possiamo portare avanti il lavoro, grazie.', 'Proseguiamo con il lavoro. Grazie!'][Math.floor(variant / 8) % 8];
+  const operational = operationalNote(context);
+  if (operational) closing = ['Teniamone conto prima di confermare le spedizioni.', 'Verifichiamo questi punti prima di completare le preparazioni.', 'Facciamo queste verifiche prima di confermare la spedizione.', 'Controlliamo questi punti e organizziamo il lavoro di conseguenza.'][Math.floor(variant / 8) % 4];
+  const facts = [greeting, work[channel][variant % 4], ...(operational ? [operational] : []), ...(pickup ? [pickup] : [])];
+  return { text: [...facts, closing].join(' '), facts };
+}
+function fallbackText(context, now = Date.now(), seed = '') {
+  return messageParts(context, now, selectIndex(seed, VARIANTS)).text;
+}
+function createComposer({ fetchImpl = fetch, clock = Date.now, freeMemory = os.freemem, timeoutMs = 14000, onResult = () => {} } = {}) {
+  const recent = new Map();
+  return async function compose(payload, job = {}) {
+    if (!payload.conversation || payload.conversation.version !== 1) return payload.text;
+    const context = payload.conversation;
+    const key = createHash('sha256').update(String(job.phone || '') + ':' + context.channel).digest('hex');
+    const history = recent.get(key) || [];
+    let variant = selectIndex(job.id || String(clock()), VARIANTS);
+    const recentTexts = new Set(history.map(v => messageParts(context, clock(), v).text));
+    while (recentTexts.has(messageParts(context, clock(), variant).text)) variant = (variant + 1) % VARIANTS;
+    const choices = [], choiceTexts = new Set();
+    for (let step = 0; choices.length < 6 && step < VARIANTS; step++) {
+      const choice = (variant + step * 17) % VARIANTS;
+      const text = messageParts(context, clock(), choice).text;
+      if (!recentTexts.has(text) && !choiceTexts.has(text)) { choices.push(choice); choiceTexts.add(text); }
+    }
+    let mode = 'fallback';
+    try {
+      if (freeMemory() >= 3 * 1024 ** 3) {
+        const health = await fetchImpl(LOCAL_HEALTH, { signal: AbortSignal.timeout(1500) });
+        const state = health.ok ? await health.json() : null;
+        if (state?.ready === true && state.busy === false && state.model === 'qwen3:4b') {
+          // Use the installed model with its existing CPU/thread limits. A tiny
+          // constrained choice prevents this small model from inventing any fact.
+          // No employee name, telephone, product, order number or quantity is sent.
+          const styles = choices.map((choice, id) => ({ id, testo: messageParts({ ...context, name: 'Nome', pendingOrders: null, operations: context.operations ? { ...context.operations, issues: (context.operations.issues || []).map(issue => ({ code: issue.code, product: 'un prodotto' })) } : undefined }, clock(), choice).text.replace(/\d+/g, 'ORARIO') }));
+          const response = await fetchImpl(LOCAL_AI, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify({
+              model: 'qwen3:4b', stream: false, think: false, keep_alive: -1,
+              format: { type: 'object', properties: { choice: { type: 'integer', enum: styles.map(s => s.id) } }, required: ['choice'], additionalProperties: false },
+              options: { temperature: .8, top_p: .9, num_ctx: 2048, num_predict: 20, num_thread: 3, num_gpu: 0 },
+              messages: [
+                { role: 'system', content: 'Scegli una formulazione per un breve WhatsApp di un assistente di magazzino: colloquiale, cordiale, concreto, come un collega al servizio del dipendente. Varia il ritmo. Le proposte sono gia verificate. Restituisci soltanto JSON con choice, l’id della frase scelta.' },
+                { role: 'user', content: JSON.stringify({ proposte: styles }) },
+              ],
+            }) });
+          const result = response.ok ? await response.json() : null;
+          const selected = JSON.parse(result?.message?.content || '{}').choice;
+          if (Number.isInteger(selected) && selected >= 0 && selected < choices.length) {
+            variant = choices[selected]; mode = 'local';
+          }
+        }
+      }
+    } catch (_) { /* Local model unavailable: keep the concise verified message. */ }
+    // Recalculate against current Rome time, including after a slow model call.
+    const current = messageParts(context, clock(), variant);
+    recent.set(key, [...history, variant].slice(-8));
+    if (recent.size > 150) recent.delete(recent.keys().next().value);
+    onResult(mode);
+    return current.text;
+  };
+}
+module.exports = { VERSION, firstName, noticeContext, messageParts, fallbackText, operationalNote, createComposer };

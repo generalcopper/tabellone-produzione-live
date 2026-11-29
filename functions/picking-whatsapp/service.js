@@ -3,6 +3,8 @@ const { randomUUID } = require('node:crypto');
 const { FieldValue: F, FieldPath, Timestamp: T } = require('firebase-admin/firestore');
 const p = require('./policy');
 const w = require('./vendor/write-queue');
+const { noticeContext, fallbackText } = require('./vendor/conversation.cjs');
+const { readOperations } = require('./operations');
 const CONFIG = 'pickingWhatsAppConfig/system';
 const RECIPIENTS = 'pickingWhatsAppRecipients';
 const DELIVERIES = 'pickingWhatsAppDeliveries';
@@ -208,6 +210,11 @@ function createService({ db, auth, clock = Date.now }) {
     if (!first.exists) throw problem(404, 'Invio non trovato.');
     const a = await account(first.data().uid);
     const validSource = await sourceValid(body.id, first.data());
+    let operations = null;
+    if (validSource) {
+      try { operations = await readOperations(db, first.data(), clock); }
+      catch (_) { operations = ['FBA', 'FBM'].includes(first.data().channel) ? { state: 'unavailable', checkedAt: clock() } : null; }
+    }
     return db.runTransaction(async tx => {
       const [snap, config, recipient, email] = await tx.getAll(ref, db.doc(CONFIG),
         db.doc(RECIPIENTS + '/' + first.data().uid), db.doc(EMAIL_RECIPIENTS + '/' + first.data().uid));
@@ -215,12 +222,19 @@ function createService({ db, auth, clock = Date.now }) {
       if (d.status !== 'LEASED' || d.token !== body.token || p.millis(d.leaseUntil) <= clock()) {
         throw problem(409, 'Invio non disponibile.');
       }
-      const allowed = (d.kind === 'test' || cfg.enabled) && validSource && p.millis(d.expiresAt) > clock() &&
+      const allowed = (d.kind === 'test' || cfg.enabled) && validSource && operations?.hasWork !== false && p.millis(d.expiresAt) > clock() &&
         r?.revision === d.revision && r?.phone === d.phone &&
         p.eligible(r, email.data(), a.user, a.directory, p.millis(d.occurredAt), d.kind === 'test' ? 1 : p.millis(cfg.activatedAt));
       if (!allowed) { tx.update(ref, { status: 'CANCELLED', updatedAt: F.serverTimestamp() }); return { cancelled: true }; }
       tx.update(ref, { status: 'SENDING', startedAt: F.serverTimestamp(), leaseUntil: T.fromMillis(clock() + 120000) });
-      return { id: body.id, phone: d.phone, text: d.text };
+      const conversation = noticeContext(d, a, email.data() || {});
+      if (conversation && operations) {
+        conversation.operations = operations;
+        if (d.channel === 'FBM' && operations.state === 'checked') conversation.pendingOrders = operations.pendingOrders;
+      }
+      return { id: body.id, phone: d.phone,
+        text: conversation ? fallbackText(conversation, clock(), body.id) : d.text,
+        ...(conversation ? { conversation, expiresAt: p.millis(d.expiresAt) } : {}) };
     });
   }
   async function complete(body) {
