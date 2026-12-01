@@ -147,7 +147,7 @@ async function tick() {
     }
   }
   await reports();
-  const result = await api({ action: 'poll', state });
+  const result = await api({ action: 'poll', state, capabilities:['waste-v1'] });
   if (state === 'READY' && initialized && client && !underPressure) {
     for (const job of (result.jobs || []).slice(0, 1)) await deliver({ job, journal, provider: client, api, compose,
       onTimeout: async () => { nextConnect = Date.now() + 120000; await disconnect('DISCONNECTED'); } });

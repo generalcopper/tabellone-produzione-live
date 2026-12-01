@@ -178,3 +178,33 @@ test('BRT uses the verified label count, no pickup or stock advice, and singular
     assert.equal(recent.slice(-8).includes(text), false); recent.push(text);
   }
 });
+
+test('waste reminders name only the requested fractions and stay conversational in every variation', () => {
+  for (const types of [['CARTA'],['PLASTICA'],['SECCO'],['CARTA','PLASTICA','SECCO']]) {
+    const context=noticeContext({kind:'notice',channel:'RIFIUTI',wasteTypes:[...types,'UMIDO','PAP','VETRO','VERDE']},{user:{displayName:'Marco Rossi'}});
+    assert.deepEqual(context.wasteTypes,types);
+    const variants=new Set();
+    for(let v=0;v<64;v++){
+      const text=messageParts(context,morning,v).text;variants.add(text);
+      assert.match(text,/^Ciao Marco,/);assert.match(text,/stasera|questa sera/);
+      assert.doesNotMatch(text,/umido|PAP|vetro|verde|BRT|Amazon|ordini|FBA|FBM|SKU|\n|\*/i);
+      assert.ok(text.length<240);
+      if(types.includes('CARTA'))assert.match(text,/carta e il cartone/);
+      if(types.includes('PLASTICA'))assert.match(text,/plastica/);
+      if(types.includes('SECCO'))assert.match(text,/secco/);
+    }
+    assert.equal(variants.size,64);
+  }
+  assert.equal(messageParts({version:1,channel:'RIFIUTI',name:'Marco',wasteTypes:['UMIDO','PAP']},morning).text,'');
+});
+test('local AI varies waste reminders without receiving recipient identity or choosing collection dates', async () => {
+  let request,mode;const compose=createComposer({...base,onResult:m=>{mode=m;},fetchImpl:async(url,opts)=>{
+    if(url.endsWith('/health'))return healthy;request=JSON.parse(opts.body);return modelReply({choice:0});
+  }});
+  const payload={text:'fallback',conversation:{version:1,channel:'RIFIUTI',name:'Marco',wasteTypes:['CARTA']}};
+  const results=[];
+  for(let i=0;i<10;i++)results.push(await compose(payload,{id:'waste-'+i,phone:'+393331234567'}));
+  assert.equal(mode,'local');assert.equal(new Set(results.slice(0,8)).size,8);
+  assert.doesNotMatch(JSON.stringify(request),/Marco|393331234567|2026-/);
+  for(const text of results){assert.match(text,/carta e il cartone/);assert.match(text,/stasera|questa sera/);}
+});

@@ -6,6 +6,7 @@ const w = require('./vendor/write-queue');
 const { noticeContext, fallbackText } = require('./vendor/conversation.cjs');
 const { readOperations } = require('./operations');
 const { createBrtService } = require('./brt');
+const { createWasteService } = require('./waste');
 const CONFIG = 'pickingWhatsAppConfig/system';
 const RECIPIENTS = 'pickingWhatsAppRecipients';
 const DELIVERIES = 'pickingWhatsAppDeliveries';
@@ -26,6 +27,7 @@ function createService({ db, auth, clock = Date.now }) {
     return { user, directory: docs.filter(d => d.exists).map(d => ({ id: d.id, data: d.data() })) };
   }
   const brt = createBrtService({ db, account, clock });
+  const waste = createWasteService({ db, account, clock });
   async function administrator(bearer) {
     if (!/^Bearer [A-Za-z0-9_.-]+$/.test(bearer || '')) throw problem(401, 'Accedi a Picking.');
     let token;
@@ -150,6 +152,8 @@ function createService({ db, auth, clock = Date.now }) {
   async function sourceValid(id, delivery) {
     if (delivery.kind === 'test') return true;
     if (delivery.channel === 'BRT') return brt.sourceValid(id, delivery);
+    // Waste dates and selected types are re-read inside the dispatch transaction.
+    if (delivery.channel === 'RIFIUTI') return true;
     const ledger = delivery.producer === 2 ? null : await db.doc('pickingEmailDeliveries/' + id).get();
     if (ledger && (!ledger.exists || ledger.data().uid !== delivery.uid)) return false;
     const d = delivery.producer === 2 ? delivery : ledger.data();
@@ -182,6 +186,10 @@ function createService({ db, auth, clock = Date.now }) {
     const config = (await configRef.get()).data() || {};
     if (state !== 'READY') return { jobs: [], enabled: config.enabled === true };
     await importNew(config);
+    if (Array.isArray(body.capabilities) && body.capabilities.includes('waste-v1')) {
+      try { await waste.enqueue(config); }
+      catch (error) { console.error('picking_waste_enqueue_failed', { code:String(error.code || 'internal') }); }
+    }
     // Expired leases may be retried only before begin. SENDING is never sent twice.
     const inflight = await db.collection(DELIVERIES).where('status', 'in', ['LEASED', 'SENDING']).limit(50).get();
     for (const d of inflight.docs) if (p.millis(d.data().leaseUntil) < clock()) {
@@ -225,7 +233,8 @@ function createService({ db, auth, clock = Date.now }) {
       if (d.status !== 'LEASED' || d.token !== body.token || p.millis(d.leaseUntil) <= clock()) {
         throw problem(409, 'Invio non disponibile.');
       }
-      const allowed = (d.kind === 'test' || cfg.enabled) && validSource && operations?.hasWork !== false && p.millis(d.expiresAt) > clock() &&
+      const currentSourceValid = d.channel === 'RIFIUTI' ? await waste.sourceValid(body.id, d, tx, cfg) : validSource;
+      const allowed = (d.kind === 'test' || cfg.enabled) && currentSourceValid && operations?.hasWork !== false && p.millis(d.expiresAt) > clock() &&
         r?.revision === d.revision && r?.phone === d.phone &&
         p.eligible(r, email.data(), a.user, a.directory, p.millis(d.occurredAt), d.kind === 'test' ? 1 : p.millis(cfg.activatedAt));
       if (!allowed) { tx.update(ref, { status: 'CANCELLED', updatedAt: F.serverTimestamp() }); return { cancelled: true }; }

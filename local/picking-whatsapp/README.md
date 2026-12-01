@@ -354,3 +354,50 @@ della linea liquidi: la fotografia corrente di 1.920 pz + 600 kg diventa
 le unità in archivio e gli altri canali non sono modificati. Eventuali altre
 unità restano distinte. Verificati i 14 test del testo su Mac mini e NUC,
 comprese tutte le varianti e la conservazione dei totali nella scelta IA.
+
+
+## Promemoria raccolta rifiuti — 1 dicembre 2026
+
+Attivati gli avvisi WhatsApp per chi ha già il relativo flag abilitato in Picking.
+Alle 16:30 Europe/Rome, il polling esistente legge esclusivamente il documento
+cloud del giorno seguente:
+`amzInventoryProducts/wasteCalendar_concamarise_YYYY-MM-DD`.
+Sono ammesse solo CARTA (carta/cartone), PLA-LAT (plastica) e SECCO. Umido,
+vetro, verde e PAP sono esclusi anche quando condividono la stessa giornata.
+Non vengono applicate ricorrenze settimanali, esclusioni festive o calendari locali:
+le date cloud mantengono gli spostamenti di raccolta già registrati.
+
+La generazione delle code avviene solo nel minuto 16:30. Il promemoria riguarda
+cosa esporre quella sera; il normale limite di consegna è di 15 minuti.
+La prima attivazione dopo l'orario non recupera il giorno già trascorso.
+Un ID per giorno/destinatario e un registro giornaliero impediscono duplicati
+tra polling, riavvii e richieste concorrenti. Prima dell'invio una transazione
+rilegge calendario, categorie, numero e consenso; modifiche incompatibili
+annullano l'avviso. Invii ambigui mantengono la politica esistente senza ritentare.
+Il canale `RIFIUTI` usa gli stessi esiti, consegne e letture visibili in Picking.
+
+Il modello locale `qwen3:4b` sceglie tra 64 formulazioni colloquiali, con memoria
+delle ultime otto per destinatario/canale. Nome e categorie sono inseriti dal
+programma. Le scelte proposte al modello sono anonime; non determina date o
+materiali. Se occupato o non disponibile resta un testo verificato e variato,
+come per gli altri avvisi.
+
+Configurazione riservata: `wasteRemindersEnabled` e `wasteActivatedAt` in
+`pickingWhatsAppConfig/system`. Il worker dichiara la capacità `waste-v1`.
+Nessun nuovo timer, porta, servizio IA o funzione pianificata; il worker NUC
+e la funzione `pickingWhatsAppApi` già esistenti gestiscono l'intero flusso.
+Email, chiamate FBA, BRT e consensi individuali non sono stati modificati.
+
+Verifiche: 46 test backend con emulatore isolato, 29 test locali su composizione,
+deduplicazione, ricevute e consegna; tutti passati. Tre prove sul NUC hanno usato
+il vero modello locale per carta, plastica e secco, senza inviare messaggi.
+Il NUC è tornato READY con versione `2026-12-01-waste-reminders`.
+Backup dei soli worker/conversation precedenti:
+`data/backups/2026-12-01-waste-reminders`.
+
+Calendario verificato nel cloud: 216 giorni di raccolta, anno 2026, ultima data
+31 dicembre. Fonte: https://www.esacom.it/raccolta-differenziata/calendari/comune-di-concamarise-calendario .
+Il calendario indica esposizione 21–24 della sera precedente: il WhatsApp delle
+16:30 è un promemoria anticipato. Il 2 dicembre contiene CARTA; il primo avviso
+previsto è quindi il 1 dicembre alle 16:30. Per il 2027 serviranno le nuove date
+ufficiali nel medesimo calendario cloud; il servizio non le estrapola.

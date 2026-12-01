@@ -1,8 +1,9 @@
 'use strict';
 const { createHash } = require('node:crypto');
 const os = require('node:os');
+const { wasteTypes, wasteWords } = require('./waste-calendar.cjs');
 
-const VERSION = '2026-12-01-brt-labels';
+const VERSION = '2026-12-01-waste-reminders';
 const LOCAL_AI = 'http://127.0.0.1:11434/api/chat';
 const LOCAL_HEALTH = 'http://127.0.0.1:11435/health';
 const VARIANTS = 64;
@@ -77,7 +78,7 @@ function productionWords(summary) {
 }
 function noticeContext(delivery, account = {}, settings = {}) {
   if (delivery.kind === 'test') return null;
-  const channel = ['FBM', 'FBA', 'WRITE', 'BRT'].includes(delivery.channel) ? delivery.channel : 'GENERAL';
+  const channel = ['FBM', 'FBA', 'WRITE', 'BRT', 'RIFIUTI'].includes(delivery.channel) ? delivery.channel : 'GENERAL';
   const lines = String(delivery.text || '').replace(/\r/g, '').split('\n');
   const headings = { FBM: '*Ordini FBM da preparare*', FBA: '*FBA da preparare*', WRITE: '*Linea liquidi · Da produrre*' };
   // Only the generated overview is authoritative: never count truncated list rows,
@@ -87,6 +88,7 @@ function noticeContext(delivery, account = {}, settings = {}) {
   return { version: 1, channel, name: firstName(account.user, account.directory, settings),
     pendingOrders: match ? integer(match[1]) : null,
     ...(channel === 'BRT' ? { printedLabels: integer(delivery.printedLabels) } : {}),
+    ...(channel === 'RIFIUTI' ? { wasteTypes: wasteTypes(delivery.wasteTypes) } : {}),
     ...(channel === 'WRITE' ? { production: productionSummary(overview) } : {}) };
 }
 function selectIndex(seed, length) {
@@ -114,6 +116,24 @@ function operationalNote(context) {
 function messageParts(context, now = Date.now(), variant = 0) {
   const name = firstName({ displayName: context.name });
   const greeting = name ? `Ciao ${name},` : 'Ciao,';
+  if (context.channel === 'RIFIUTI') {
+    const waste = wasteWords(context.wasteTypes);
+    if (!waste) return { text:'', facts:[] };
+    const phrases = [
+      `ricordati di mettere fuori ${waste} questa sera.`,
+      `ti ricordo che stasera c’è da mettere fuori ${waste}.`,
+      `un promemoria per oggi: questa sera metti fuori ${waste}.`,
+      `per stasera, ricordati di portare fuori ${waste}.`,
+      `oggi è il giorno di preparare ${waste} da mettere fuori stasera.`,
+      `ti lascio un promemoria per stasera: ricordati di mettere fuori ${waste}.`,
+      `questa sera c’è da portare fuori ${waste}, ricordati.`,
+      `per la raccolta di domani, ricordati di mettere fuori ${waste} questa sera.`,
+    ];
+    const closing = ['Grazie!', 'Grazie mille!', 'Ti ringrazio!', 'Grazie e buona serata!',
+      'Grazie, buon proseguimento!', 'Grazie per la mano!', 'Grazie, a dopo!', 'Buon proseguimento e grazie!'][Math.floor(variant / 8) % 8];
+    const facts = [greeting, phrases[variant % 8]];
+    return { text:[...facts,closing].join(' '), facts };
+  }
   if (context.channel === 'BRT') {
     const labels = integer(context.printedLabels);
     if (!labels) throw Error('BRT_LABEL_COUNT_REQUIRED');
