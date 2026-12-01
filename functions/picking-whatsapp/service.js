@@ -5,6 +5,7 @@ const p = require('./policy');
 const w = require('./vendor/write-queue');
 const { noticeContext, fallbackText } = require('./vendor/conversation.cjs');
 const { readOperations } = require('./operations');
+const { createBrtService } = require('./brt');
 const CONFIG = 'pickingWhatsAppConfig/system';
 const RECIPIENTS = 'pickingWhatsAppRecipients';
 const DELIVERIES = 'pickingWhatsAppDeliveries';
@@ -24,6 +25,7 @@ function createService({ db, auth, clock = Date.now }) {
     const docs = await db.getAll(...refs);
     return { user, directory: docs.filter(d => d.exists).map(d => ({ id: d.id, data: d.data() })) };
   }
+  const brt = createBrtService({ db, account, clock });
   async function administrator(bearer) {
     if (!/^Bearer [A-Za-z0-9_.-]+$/.test(bearer || '')) throw problem(401, 'Accedi a Picking.');
     let token;
@@ -147,6 +149,7 @@ function createService({ db, auth, clock = Date.now }) {
   }
   async function sourceValid(id, delivery) {
     if (delivery.kind === 'test') return true;
+    if (delivery.channel === 'BRT') return brt.sourceValid(id, delivery);
     const ledger = delivery.producer === 2 ? null : await db.doc('pickingEmailDeliveries/' + id).get();
     if (ledger && (!ledger.exists || ledger.data().uid !== delivery.uid)) return false;
     const d = delivery.producer === 2 ? delivery : ledger.data();
@@ -292,6 +295,6 @@ function createService({ db, auth, clock = Date.now }) {
     if (body.action === 'receipt') return receipt(body);
     throw problem(400, 'Richiesta non valida.');
   }
-  return { admin, worker, status };
+  return { admin, worker, status, brt: brt.ingest };
 }
 module.exports = { createService, CONFIG, RECIPIENTS, DELIVERIES };

@@ -196,3 +196,65 @@ test('read receipts are authenticated, monotonic, and apply only to the latest m
   await service.worker(receipt);
   assert.equal((await db.doc(RECIPIENTS + '/worker').get()).data().lastReadAt, undefined);
 });
+
+const brtProtocol = require('./vendor/brt-protocol.cjs');
+async function brtEvent(labels = 10, key = 'a') {
+  await db.doc(CONFIG).set({ brtLabelsActivatedAt: T.fromMillis(Date.now() - 30000) }, { merge: true });
+  const now = Date.now() + offset;
+  const prints = [{ batch: key.repeat(24), receiptSha256: 'b'.repeat(64), pdfSha256: 'c'.repeat(64), labels, printedAt: now - 1000 }];
+  return { version: 1, purpose: brtProtocol.PURPOSE, eventId: brtProtocol.hash(prints), issuedAt: now, runId: '2026-12-01_1300', finishedAt: now, prints };
+}
+test('BRT queues once concurrently, uses actual labels and only WhatsApp enabled recipients independently of email', async () => {
+  users.get('worker').displayName = 'Marco Rossi';
+  await db.doc('pickingEmailRecipients/worker').update({ enabled: false });
+  const event = await brtEvent(10);
+  const answers = await Promise.all([service.brt(event), service.brt(event)]);
+  assert.equal(answers.filter(x => x.duplicate).length, 1);
+  assert.equal((await db.collection(DELIVERIES).where('status','==','PENDING').get()).size, 1);
+  const job = (await poll()).jobs[0], result = await service.worker({ action: 'begin', ...job });
+  assert.equal(result.conversation.channel, 'BRT'); assert.equal(result.conversation.printedLabels, 10);
+  assert.match(result.text, /^Ciao Marco,/); assert.match(result.text, /10/); assert.match(result.text, /BRT/);
+  assert.doesNotMatch(result.text, /ordine|ordini|14|ritiro|scorte/);
+  await service.worker({ action: 'complete', ...job, outcome: 'SENT', messageId: 'brt-proof-test' });
+  assert.equal((await service.brt(event)).duplicate, true);
+  assert.equal((await poll()).jobs.length, 0);
+  assert.equal((await db.collection('email').get()).size, 0);
+});
+test('BRT event spanning old and new receipts only counts the newly printed labels', async () => {
+  const one = await brtEvent(4, 'a'); await service.brt(one);
+  const two = await brtEvent(6, 'd'); two.prints.unshift(one.prints[0]); two.eventId = brtProtocol.hash(two.prints);
+  assert.equal((await service.brt(two)).labels, 6);
+  assert.equal((await service.brt({ ...two, runId: 'recovery' })).duplicate, true);
+});
+test('BRT never backfills old prints, disabled recipients, or globally paused notifications', async () => {
+  const old = await brtEvent();
+  await db.doc(CONFIG).update({ brtLabelsActivatedAt: T.now() });
+  assert.equal((await service.brt(old)).queued, 0);
+  const disabled = await brtEvent(2, 'd');
+  await db.doc(RECIPIENTS + '/worker').update({ enabled: false });
+  assert.equal((await service.brt(disabled)).queued, 0);
+  await db.doc(RECIPIENTS + '/worker').update({ enabled: true });
+  assert.equal((await service.brt(disabled)).duplicate, true);
+  const paused = await brtEvent(3, 'e'); await db.doc(CONFIG).update({ enabled: false });
+  assert.equal((await service.brt(paused)).queued, 0);
+  assert.equal((await db.collection(DELIVERIES).where('status','==','PENDING').get()).size, 0);
+});
+test('BRT invalid proofs, changed count, disabled account and changed phone cannot dispatch', async () => {
+  const event = await brtEvent(); await service.brt(event);
+  const changed = structuredClone(event); changed.prints[0].labels = 11; changed.eventId = brtProtocol.hash(changed.prints);
+  await assert.rejects(service.brt(changed), e => e.status === 409);
+  const job = (await poll()).jobs[0]; await db.doc(RECIPIENTS + '/worker').update({ revision: 2 });
+  assert.equal((await service.worker({ action:'begin', ...job })).cancelled, true);
+  const next = await brtEvent(3, 'd'); await service.brt(next);
+  const second = (await poll()).jobs[0];
+  await db.doc(DELIVERIES + '/' + second.id).update({ printedLabels: 90 });
+  assert.equal((await service.worker({ action:'begin', ...second })).cancelled, true);
+  const final = await brtEvent(2, 'e'); await db.doc('powderUsers/worker').update({ enabled: false });
+  assert.equal((await service.brt(final)).queued, 0);
+});
+test('BRT is inactive until explicitly configured and rejects stale events', async () => {
+  const event = await brtEvent(); await db.doc(CONFIG).update({ brtLabelsActivatedAt: F.delete() });
+  await assert.rejects(service.brt(event), e => e.status === 503);
+  offset = brtProtocol.TTL + 60001;
+  await assert.rejects(service.brt(event), e => e.status === 400);
+});

@@ -2,7 +2,7 @@
 const { createHash } = require('node:crypto');
 const os = require('node:os');
 
-const VERSION = '2026-11-29-liquid-pieces';
+const VERSION = '2026-12-01-brt-labels';
 const LOCAL_AI = 'http://127.0.0.1:11434/api/chat';
 const LOCAL_HEALTH = 'http://127.0.0.1:11435/health';
 const VARIANTS = 64;
@@ -77,7 +77,7 @@ function productionWords(summary) {
 }
 function noticeContext(delivery, account = {}, settings = {}) {
   if (delivery.kind === 'test') return null;
-  const channel = ['FBM', 'FBA', 'WRITE'].includes(delivery.channel) ? delivery.channel : 'GENERAL';
+  const channel = ['FBM', 'FBA', 'WRITE', 'BRT'].includes(delivery.channel) ? delivery.channel : 'GENERAL';
   const lines = String(delivery.text || '').replace(/\r/g, '').split('\n');
   const headings = { FBM: '*Ordini FBM da preparare*', FBA: '*FBA da preparare*', WRITE: '*Linea liquidi · Da produrre*' };
   // Only the generated overview is authoritative: never count truncated list rows,
@@ -86,6 +86,7 @@ function noticeContext(delivery, account = {}, settings = {}) {
   const match = channel === 'FBM' ? overview.match(/^Totale: \*(\d[\d.]*) ordin[ei](?: ·|\*)/) : null;
   return { version: 1, channel, name: firstName(account.user, account.directory, settings),
     pendingOrders: match ? integer(match[1]) : null,
+    ...(channel === 'BRT' ? { printedLabels: integer(delivery.printedLabels) } : {}),
     ...(channel === 'WRITE' ? { production: productionSummary(overview) } : {}) };
 }
 function selectIndex(seed, length) {
@@ -113,6 +114,31 @@ function operationalNote(context) {
 function messageParts(context, now = Date.now(), variant = 0) {
   const name = firstName({ displayName: context.name });
   const greeting = name ? `Ciao ${name},` : 'Ciao,';
+  if (context.channel === 'BRT') {
+    const labels = integer(context.printedLabels);
+    if (!labels) throw Error('BRT_LABEL_COUNT_REQUIRED');
+    const quantity = new Intl.NumberFormat('it-IT').format(labels) + (labels === 1 ? ' etichetta' : ' etichette');
+    const phrases = [
+      `ho appena stampato ${quantity} per BRT.`,
+      `ti aggiorno: ho appena stampato ${quantity} per BRT.`,
+      `stampa BRT completata: ${quantity}.`,
+      `ho terminato la stampa di ${quantity} per BRT.`,
+      `ti avviso che ho stampato ${quantity} per BRT.`,
+      `appena stampate le etichette BRT: ${labels === 1 ? 'una in totale' : labels + ' in totale'}.`,
+      `aggiornamento BRT: ho stampato ${quantity}.`,
+      `ho completato la stampa BRT, in tutto ${quantity}.`,
+      `per BRT ho appena finito di stampare ${quantity}.`,
+      `ti confermo la stampa di ${quantity} per BRT.`,
+      `la stampa di ${quantity} per BRT è terminata.`,
+      `ho stampato le etichette BRT: ${labels === 1 ? 'una in totale' : labels + ' in totale'}.`,
+      `ti aggiorno sulla stampa BRT: ${quantity}, stampa completata.`,
+      `finita la stampa per BRT: ${quantity}.`,
+      `stampa etichette BRT conclusa: ${quantity} in tutto.`,
+      `le etichette per BRT sono stampate: ${labels === 1 ? 'una' : labels} in tutto.`,
+    ];
+    const facts = [greeting, phrases[variant % phrases.length]];
+    return { text: facts.join(' '), facts };
+  }
   const n = integer(context.pendingOrders);
   const count = n ? new Intl.NumberFormat('it-IT').format(n) : '';
   const production = productionWords(context.production);
@@ -181,7 +207,7 @@ function createComposer({ fetchImpl = fetch, clock = Date.now, freeMemory = os.f
     const history = recent.get(key) || [];
     let variant = selectIndex(job.id || String(clock()), VARIANTS);
     const recentTexts = new Set(history.map(v => messageParts(context, clock(), v).text));
-    while (recentTexts.has(messageParts(context, clock(), variant).text)) variant = (variant + 1) % VARIANTS;
+    for (let attempts = 0; attempts < VARIANTS && recentTexts.has(messageParts(context, clock(), variant).text); attempts++) variant = (variant + 1) % VARIANTS;
     const choices = [], choiceTexts = new Set();
     for (let step = 0; choices.length < 6 && step < VARIANTS; step++) {
       const choice = (variant + step * 17) % VARIANTS;
@@ -197,7 +223,7 @@ function createComposer({ fetchImpl = fetch, clock = Date.now, freeMemory = os.f
           // Use the installed model with its existing CPU/thread limits. A tiny
           // constrained choice prevents this small model from inventing any fact.
           // No employee name, telephone, product, order number or quantity is sent.
-          const styles = choices.map((choice, id) => ({ id, testo: messageParts({ ...context, name: 'Nome', pendingOrders: null, production: undefined, operations: context.operations ? { ...context.operations, issues: (context.operations.issues || []).map(issue => ({ code: issue.code, product: 'un prodotto' })) } : undefined }, clock(), choice).text.replace(/\d+/g, 'ORARIO') }));
+          const styles = choices.map((choice, id) => ({ id, testo: messageParts({ ...context, name: 'Nome', pendingOrders: null, printedLabels: context.channel === 'BRT' ? 2 : undefined, production: undefined, operations: context.operations ? { ...context.operations, issues: (context.operations.issues || []).map(issue => ({ code: issue.code, product: 'un prodotto' })) } : undefined }, clock(), choice).text.replace(/\d+/g, 'ORARIO') }));
           const response = await fetchImpl(LOCAL_AI, { method: 'POST', headers: { 'Content-Type': 'application/json' },
             signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify({
               model: 'qwen3:4b', stream: false, think: false, keep_alive: -1,

@@ -6,6 +6,7 @@ const { onRequest } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const { createService } = require('./service');
 const p = require('./policy');
+const brt = require('./vendor/brt-protocol.cjs');
 initializeApp({ projectId: p.PROJECT });
 const key = defineSecret('PICKING_WHATSAPP_WORKER_KEY');
 const service = createService({ db: getFirestore(), auth: getAuth() });
@@ -20,7 +21,11 @@ exports.pickingWhatsAppApi = onRequest({
   if (!req.rawBody || req.rawBody.length > 8192) return res.status(413).json({ error: 'Richiesta non valida.' });
   try {
     let result;
-    if (req.headers['x-picking-worker']) {
+    if (req.headers['x-lg-brt-key']) {
+      const event = req.headers['x-lg-brt-key'] === 'windows-brt-1' && brt.authorized(req.rawBody, req.headers['x-lg-brt-signature']);
+      if (!event) return res.status(401).json({ error: 'Autenticazione richiesta.' });
+      result = await service.brt(event);
+    } else if (req.headers['x-picking-worker']) {
       if (!p.authorized(key.value(), req.headers['x-picking-time'], req.headers['x-picking-signature'], req.rawBody)) {
         return res.status(401).json({ error: 'Autenticazione richiesta.' });
       }

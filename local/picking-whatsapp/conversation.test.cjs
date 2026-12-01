@@ -159,3 +159,22 @@ test('local AI choice preserves production totals without receiving any real qua
   assert.match(result,/5 prodotti da produrre/);assert.match(result,/2\.520 pezzi/);
   assert.doesNotMatch(sent,/1920|1\.920|600|2520|2\.520|5 prodotti|Ludovico/);
 });
+
+test('BRT uses the verified label count, no pickup or stock advice, and singular grammar', async () => {
+  const { noticeContext, messageParts, createComposer } = require('./conversation.cjs');
+  const context = noticeContext({ channel: 'BRT', printedLabels: 10, text: 'not an order count: 99' }, { user: { displayName: 'Marco Rossi' } });
+  assert.equal(context.printedLabels, 10); assert.equal(context.pendingOrders, null);
+  for (let variant = 0; variant < 64; variant++) {
+    const text = messageParts(context, Date.now(), variant).text;
+    assert.match(text, /^Ciao Marco,/); assert.match(text, /10/); assert.match(text, /BRT/);
+    assert.doesNotMatch(text, /99|ordini|ritiro|14|scorte|preparazioni/);
+  }
+  assert.match(messageParts({ ...context, printedLabels: 1 }, Date.now(), 0).text, /1 etichetta per BRT/);
+  assert.throws(() => messageParts({ ...context, printedLabels: null }), /BRT_LABEL_COUNT_REQUIRED/);
+  const composer = createComposer({ freeMemory: () => 0 });
+  const recent = [];
+  for (let i = 0; i < 40; i++) {
+    const text = await composer({ conversation: context }, { phone: '+393331234567', id: 'brt-' + i });
+    assert.equal(recent.slice(-8).includes(text), false); recent.push(text);
+  }
+});
