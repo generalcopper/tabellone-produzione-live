@@ -80,6 +80,14 @@ const fixture = '<!doctype html><meta name="viewport" content="width=device-widt
       await page.locator('[data-call-log]').filter({hasText:label}).waitFor();
       assert.equal(await page.locator('[data-call-log]').getAttribute('title') !== '', state === 'ANSWERED');
     }
+    person.calls.lastCall = {id:'silent',kind:'TEST',status:'ANSWERED',startedAt:Date.now(),endedAt:Date.now(),durationSeconds:3,playback:'FAILED'};
+    await page.getByRole('button', {name:'Aggiorna',exact:true}).click();
+    await page.locator('[data-call-log]').filter({hasText:'Audio non riuscito'}).waitFor();
+    assert.ok((await page.locator('[data-call-log]').getAttribute('class')).includes('pickingMailError'));
+    person.calls.lastCall.playback='UNKNOWN';
+    await page.getByRole('button', {name:'Aggiorna',exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector('[data-call-log]').textContent.includes('Audio non riuscito'));
+    assert.equal((await page.locator('[data-call-log]').textContent()).includes(' · 3 s'),false);
     for (const width of [320,390,600]) { await page.setViewportSize({width,height:844}); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.setViewportSize({ width: 1180, height: 900 });

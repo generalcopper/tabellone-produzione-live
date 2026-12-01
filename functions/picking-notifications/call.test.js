@@ -26,6 +26,9 @@ test('actual answer cannot turn into missed; late callbacks cannot rewrite final
  const final=p.receipt(answer,{status:'ANSWERED',ended:true,playback:'COMPLETE',sequence:2},10000);
  assert.equal(final.durationSeconds,8);assert.equal(final.playback,'COMPLETE');
  assert.equal(p.receipt(final,{status:'FAILED',sequence:3},11000),null);
+ const failed=p.receipt(answer,{status:'ANSWERED',ended:true,playback:'FAILED',sequence:2},4000);
+ assert.equal(failed.playback,'FAILED');assert.equal(p.view({lastCall:failed}).lastCall.playback,'FAILED');
+ assert.equal(p.receipt(start,{status:'FAILED',ended:true,playback:'FAILED',sequence:1},4000).playback,'FAILED');
  assert.equal(p.receipt(start,{status:'NO_ANSWER',playback:'COMPLETE',sequence:1},40000),null);
 });
 if(process.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:8791'){

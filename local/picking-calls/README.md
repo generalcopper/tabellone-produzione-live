@@ -22,11 +22,19 @@ Chiamate dallo stesso account WhatsApp del NUC, con voce italiana maschile Nicol
 
 `transport.cjs` e `audio-stream.cjs`: controllo di una sola chiamata propria e flusso PCM sintetico, senza microfono fisico o gestione delle chiamate in ingresso. Ripristino del collegamento microfono e del permesso al termine. Browser avviato con le opzioni audio richieste da WhatsApp Web. Nessun aggiornamento della libreria WhatsApp installata.
 
+`call-audio-clock.cjs`: durante la sola chiamata sintetica, i nuovi AudioContext usano il sink silenzioso di Chromium. Nel browser eseguito come LocalService, il sink fisico fermava l'elaborazione quando entrava un AudioWorklet. Il costruttore e il metodo setSinkId vengono ripristinati alla chiusura. Verifica prima di comporre il numero: il clock deve avanzare. Il completamento del messaggio richiede anche il segnale vocale rilevato da WhatsApp; in caso contrario l'esito audio è FAILED (Audio non riuscito).
+
+`call-microphone.cjs`: sorgente sintetica collegata anche all'ingresso nativo attuale di WhatsApp (`voipAcquireMediaStream`), oltre al controllo iniziale `WAGetUserMedia`. La ricerca del dispositivo restituisce la sorgente virtuale durante la sola chiamata propria. Le chiamate estranee e le altre operazioni del backend continuano sul percorso originale. Tutte le funzioni intercettate vengono ripristinate al termine.
+
+`native-capture-probe.cjs`: inizializza la classe di acquisizione nativa di WhatsApp, senza comporre numeri, e misura il segnale prima della codifica. Verifica NUC: 34304 campioni vocali, picco 0,627, ingresso sintetico attivo e nessun ripiego sul silenzio. Cleanup prima di uscire.
+
+`worklet-probe.cjs`: diagnostica sul NUC senza chiamate e senza microfono fisico. Prima della correzione: clock fermo, zero campioni acquisiti. Dopo: clock +2,21 s, 101888 campioni vocali acquisiti, picco 0,628. Non sostituisce il collaudo sul telefono.
+
 ## Collaudo e pubblicazione
 
 71 test backend/emulatore passati, compresi consensi, revisioni, classificazione FBA, fuso orario, duplicati, numero condiviso, prove riservate al titolare e ricevute tardive. Test UI dei tre flag e degli esiti a 320/390/600 px passati. Test locale del trasporto: grant scaduto, solo microfono sintetico, chiamata estranea protetta, ripristino delle risorse.
 
-Verifica interna NUC del PCM attraverso RTP/Opus: 151 pacchetti, 144960 campioni decodificati, RMS 0.1152, picco 0.7410; nessuna chiamata telefonica durante questa misura. Il collaudo reale WhatsApp è ancora in corso: non considerare questa misura una conferma dell'ascolto sul telefono.
+Verifica interna NUC del PCM attraverso RTP/Opus: 151 pacchetti, 144960 campioni decodificati, RMS 0.1152, picco 0.7410; nessuna chiamata telefonica durante questa misura. Collaudo reale del 1 dicembre 2026, 14:57 Europe/Rome: risposta, ingresso nativo con segnale vocale valido, messaggio completo, avvio audio 1 ms dopo il collegamento. Il titolare ha confermato che funziona. La qualità timbrica di Nicola è stata giudicata troppo robotica ed è in revisione; tutti i consensi chiamata restano disattivati.
 
 Pubblicazione API limitata a pickingEmailApi e pickingCallApi. Hosting clona la versione live e sostituisce soltanto picking-notifications.js/.css, picking.js e picking.html, preservando gli altri file.
 

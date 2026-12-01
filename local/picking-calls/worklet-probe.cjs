@@ -1,0 +1,8 @@
+'use strict';
+const fs=require('node:fs'),t=require('./transport.cjs');
+(async()=>{let b,p,ready,permission;try{const x=await t.connect();b=x.browser;p=x.page;ready=await t.prepare(p,fs.readFileSync(__dirname+'/data/test.wav'),null,async()=>{});permission=await t.permitSyntheticMic(p);
+console.log(JSON.stringify(await p.evaluate(async()=>{
+const ctx=new AudioContext({sampleRate:48000}),start=ctx.currentTime;
+const url=URL.createObjectURL(new Blob([`class Probe extends AudioWorkletProcessor{process(inputs){const a=inputs[0]?.[0];if(a){let p=0;for(const x of a)p=Math.max(p,Math.abs(x));if(p>0.001)this.port.postMessage({peak:p,frames:a.length});}return true;}}registerProcessor('lg-audio-probe',Probe);`],{type:'text/javascript'}));
+let frames=0,peak=0;const workletName='lg-audio-probe';try{await ctx.audioWorklet.addModule(url);const node=new AudioWorkletNode(ctx,workletName),stream=await window.require('WAGetUserMedia').getUserMedia({audio:true}),source=ctx.createMediaStreamSource(stream),gain=ctx.createGain();gain.gain.value=0;node.port.onmessage=e=>{frames+=e.data.frames;peak=Math.max(peak,e.data.peak);};source.connect(node);node.connect(gain);gain.connect(ctx.destination);await ctx.resume();window.__lgPickingAudio.play();await new Promise(r=>setTimeout(r,2200));return {callsPlaced:0,audioClockProgress:ctx.currentTime-start,capturedVoiceFrames:frames,peak,source:window.__lgPickingAudio.stats()};}finally{URL.revokeObjectURL(url);await ctx.close();}
+})));}finally{if(p){await t.restoreMicPermission(p,permission);await t.close(p,ready);}if(b)await b.disconnect();}})().catch(e=>{console.error(e.message);process.exitCode=1;});

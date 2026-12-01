@@ -1,6 +1,8 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const {installAudioStream}=require('./audio-stream.cjs');
+const {installCallAudioClock}=require('./call-audio-clock.cjs');
+const {installCallMicrophone}=require('./call-microphone.cjs');
 async function connect(){
  const pp=require('../PickingWhatsApp/browser.cjs');
  const port=fs.readFileSync(path.join(__dirname,'../PickingWhatsApp/data/session/session-lg-picking/DevToolsActivePort'),'utf8').trim().split(/\r?\n/);
@@ -13,9 +15,12 @@ async function connect(){
 async function prepare(page,wav,phone,onState){
  const callback='lgCall_'+randomUUID().replace(/-/g,'');
  await page.exposeFunction(callback,onState);
+ let ownsAudio=false;
  try{
   await page.evaluate(()=>{const c=window.require('WAWebCallCollection'),a=c.lastActiveCall;if((a&&a.getState?.()!==0)||c.pendingOutgoingCall||window.__lgPickingCall)throw Error('WHATSAPP_BUSY');});
+  await page.evaluate(installCallAudioClock);ownsAudio=true;
   await page.evaluate(installAudioStream,wav.toString('base64'));
+  await page.evaluate(installCallMicrophone);
   return await page.evaluate(async({phone,callback})=>{
    const collection=window.require('WAWebCallCollection');
    const ongoing=()=>{const x=collection.lastActiveCall;return x&&x.getState?.()!==0?x:null;};
@@ -32,18 +37,18 @@ async function prepare(page,wav,phone,onState){
     if(!target?.wid){await audio.close();throw Error('NUMBER_NOT_ON_WHATSAPP');}
     wid=target.wid;
    }
-   const state={callback,started:false,finished:false,callId:null,answerAt:0,audioAt:0,micMutedAtAnswer:null,source:null,restored:false};
+   const state={callback,started:false,finished:false,callId:null,answerAt:0,audioAt:0,micMutedAtAnswer:null,source:null,restored:false,accepted:false,callStates:[],credibleSignal:null};
    const samePeer=call=>!!wid&&call?.outgoing===true&&
     (call.peerJid?._serialized===wid._serialized||call.peerJid?.user===wid.user);
    const report=(status,extra={})=>{void window[callback]({status,...extra}).catch(()=>{});};
    async function restore(){
     if(state.restored)return;state.restored=true;
     if(getMedia.getUserMedia===replacement)getMedia.getUserMedia=original;
-    await audio.close();
+    window.__lgPickingMicrophone?.restore();await audio.close();window.__lgPickingAudioClock?.restore();
     if(window.__lgPickingCall===handle)delete window.__lgPickingCall;
    }
    function replacement(constraints){
-    if(state.restored)return original(constraints);
+    if(state.restored||ongoing()&&!samePeer(ongoing()))return original(constraints);
     if(state.finished)throw Error('Call is closing');
     if(constraints?.video)throw Error('Picking voice calls cannot access camera');
     return Promise.resolve(audio.stream());
@@ -69,11 +74,17 @@ async function prepare(page,wav,phone,onState){
      const current=ongoing();
      if(!state.callId&&current&&current.id!==beforeId&&samePeer(current))state.callId=current.id;
      if(!current||current.id!==state.callId)return;
+     const nativeState=current.getState?.();
+     if(state.callStates.at(-1)!==nativeState)state.callStates.push(nativeState);
+     if(nativeState===5||nativeState===6)state.accepted=true;
+     const mic=window.require('WAWebVoipMicrophoneInputState');
+     if(typeof mic?.getMicrophoneInputHasCredibleSignal==='function')state.credibleSignal=state.credibleSignal===true||mic.getMicrophoneInputHasCredibleSignal()===true;
      // A created outgoing offer does not prove that the recipient is ringing.
      if(collection.isInConnectedCall===true&&!state.answerAt){
       state.answerAt=Date.now();state.micMutedAtAnswer=current.selfMicMuted===true;report('ANSWERED');
      }
-     if(state.answerAt&&!state.audioAt&&current.selfMicMuted!==true&&audio.stats().ready&&audio.stats().streamRequests>0){
+     if(state.answerAt&&!state.audioAt&&current.selfMicMuted!==true&&audio.stats().ready&&
+      window.__lgPickingMicrophone.stats().nativeStreamRequests>0&&window.require('WAWebVoipAudioCaptureAndPlayback').isCurrentAudioInputTrackLive()===true){
       state.audioAt=Date.now();audio.play();
      }
     },25);
@@ -91,21 +102,25 @@ async function prepare(page,wav,phone,onState){
       if(!state.answerAt&&Date.now()-began>=35000){timeout=true;break;}
       await new Promise(resolve=>setTimeout(resolve,25));
      }
-     const ended=collection.lastEndedCall,observed=ended?.id===state.callId?String(ended.callOutcome||''):'';
-     const mapping={Missed:'NO_ANSWER',Rejected:'REJECTED',Busy:'BUSY',Failed:'FAILED',Cancelled:'CANCELLED'};
-     const status=state.answerAt?'ANSWERED':timeout&&state.callId?'NO_ANSWER':setupFailed?'FAILED':mapping[observed]||'UNKNOWN';
+     const ended=collection.lastEndedCall,observed=ended?.id===state.callId?ended.callLogResult:null;
+     const mapping={1:'CANCELLED',2:'NO_ANSWER',3:'FAILED',4:'REJECTED',6:'CANCELLED',7:'FAILED',9:'CANCELLED'};
+     const status=state.answerAt?'ANSWERED':setupFailed||state.accepted||ended?.callFailedReason?'FAILED':mapping[observed]||(timeout&&state.callId?'NO_ANSWER':'UNKNOWN');
+     const stats=audio.stats();
+     audioFailed=audioFailed||!!state.answerAt&&(!state.audioAt||stats.voiceFrames===0||state.credibleSignal===false);
+     const playback=state.answerAt?(audioFailed?'FAILED':playbackDone?'COMPLETE':'INTERRUPTED'):'UNKNOWN';
+     const nativeAudioClocks=window.__lgPickingAudioClock?.stats(),nativeMicrophone=window.__lgPickingMicrophone?.stats();
      state.finished=true;
-     await endOwned();report(status,{ended:true,playback:state.answerAt?(playbackDone?'COMPLETE':'INTERRUPTED'):'UNKNOWN'});
-     return {status,playback:state.answerAt?(playbackDone?'COMPLETE':'INTERRUPTED'):'UNKNOWN',answered:!!state.answerAt,
+     await endOwned();report(status,{ended:true,playback});
+     return {status,playback,answered:!!state.answerAt,accepted:state.accepted,callStates:state.callStates,credibleSignal:state.credibleSignal,nativeAudioClocks,nativeMicrophone,
       observedOutcome:observed,audioFailed,audioStream:audio.stats(),micMutedAtAnswer:state.micMutedAtAnswer,audioStarted:!!state.audioAt,answerToAudioMs:state.audioAt?state.audioAt-state.answerAt:null,
       callFields:ended?.id===state.callId?Object.keys(ended).filter(k=>!/peer|jid|contact|participant|phone/i.test(k)):[]};
     }finally{clearInterval(observer);state.finished=true;try{await endOwned();}finally{await restore();}}
    }
-   const handle={start,cancel:async()=>{if(state.started&&!state.finished)await endOwned();await restore();}};
+   const handle={start,owns:samePeer,cancel:async()=>{if(state.started&&!state.finished)await endOwned();await restore();}};
    getMedia.getUserMedia=replacement;window.__lgPickingCall=handle;
    return {ready:true,durationSeconds:audio.stats().durationSeconds,callback};
   },{phone,callback});
- }catch(e){try{await page.evaluate(async()=>{await window.__lgPickingCall?.cancel();await window.__lgPickingAudio?.close();});}catch{}try{await page.removeExposedFunction(callback);}catch{}throw e;}
+ }catch(e){try{if(ownsAudio)await page.evaluate(async()=>{await window.__lgPickingCall?.cancel();window.__lgPickingMicrophone?.restore();await window.__lgPickingAudio?.close();window.__lgPickingAudioClock?.restore();});}catch{}try{await page.removeExposedFunction(callback);}catch{}throw e;}
 }
 async function close(page,prepared){
  try{await page.evaluate(async()=>{await window.__lgPickingCall?.cancel();});}finally{

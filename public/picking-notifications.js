@@ -66,10 +66,10 @@ export function createPickingNotifications({ root, getUser, isActive }) {
     const call = u.calls.lastCall;
     const callLabels = { PREPARING: 'Preparazione', DIALING: 'In corso', RINGING: 'Squilla', ANSWERED: 'Risposta', NO_ANSWER: 'Senza risposta', REJECTED: 'Rifiutata', BUSY: 'Occupato', FAILED: 'Errore', CANCELLED: 'Annullata', UNKNOWN: 'Esito da verificare' };
     row.callLog.textContent = 'Chiamata WhatsApp · ' + (call ? (call.kind === 'TEST' ? 'Prova · ' : '') + (callLabels[call.status] || 'Esito da verificare') +
-      (call.startedAt ? ' · ' + time(call.startedAt) : '') + (call.status === 'ANSWERED' && call.endedAt ? ' · ' + call.durationSeconds + ' s' : '') +
-      (call.playback === 'COMPLETE' ? ' · Messaggio riprodotto' : call.playback === 'INTERRUPTED' ? ' · Messaggio interrotto' : '') : 'Nessuna chiamata');
+      (call.startedAt ? ' · ' + time(call.startedAt) : '') + (call.status === 'ANSWERED' && call.endedAt && call.playback !== 'UNKNOWN' ? ' · ' + call.durationSeconds + ' s' : '') +
+      (call.playback === 'COMPLETE' ? ' · Messaggio riprodotto' : call.playback === 'INTERRUPTED' ? ' · Messaggio interrotto' : call.playback === 'FAILED' ? ' · Audio non riuscito' : '') : 'Nessuna chiamata');
     row.callLog.title = call?.status === 'ANSWERED' ? 'Risposta confermata da WhatsApp. Il messaggio riprodotto non conferma che sia stato ascoltato.' : '';
-    row.callLog.classList.toggle('pickingMailError', ['FAILED', 'UNKNOWN'].includes(call?.status));
+    row.callLog.classList.toggle('pickingMailError', ['FAILED', 'UNKNOWN'].includes(call?.status) || call?.playback === 'FAILED');
     row.emailLog.textContent = 'Email · ' + (u.lastSentAt ? 'Ultimo invio ' + time(u.lastSentAt) : 'Nessun invio');
     row.waLog.textContent = 'WhatsApp · ' + (w.lastSentAt ? 'Ultimo invio ' + time(w.lastSentAt) : 'Nessun invio') +
       (w.lastSentAt ? (w.lastReadAt ? ' · Letto ' + time(w.lastReadAt) : w.lastDeliveredAt ? ' · Consegnato · Lettura non confermata' : ' · Lettura non confermata') : '');

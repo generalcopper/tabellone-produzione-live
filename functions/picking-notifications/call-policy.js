@@ -16,7 +16,7 @@ function view(data={}){
  if(x&&typeof x.id==='string')lastCall={id:x.id,kind:x.kind==='TEST'?'TEST':'FBA',status:STATES.has(x.status)?x.status:'UNKNOWN',
   startedAt:millis(x.startedAt),answeredAt:millis(x.answeredAt),endedAt:millis(x.endedAt),
   durationSeconds:Math.max(0,Math.min(300,Math.round(Number(x.durationSeconds)||0))),
-  playback:['COMPLETE','INTERRUPTED'].includes(x.playback)?x.playback:'UNKNOWN'};
+  playback:['COMPLETE','INTERRUPTED','FAILED'].includes(x.playback)?x.playback:'UNKNOWN'};
  return {enabled:data.enabled===true,revision:data.revision||0,lastCall};
 }
 function authorized(key,stamp,sig,raw,now=Date.now()){
@@ -33,6 +33,6 @@ function receipt(previous,input,now){
  const ended=input.ended===true||TERMINAL.has(input.status);
  return {id:previous.id,kind:previous.kind,status:input.status,startedAt:millis(previous.startedAt),answeredAt,
   endedAt:ended?now:0,durationSeconds:answeredAt&&ended?Math.max(0,Math.round((now-answeredAt)/1000)):0,
-  playback:answeredAt&&ended?(input.playback==='COMPLETE'?'COMPLETE':'INTERRUPTED'):'UNKNOWN',sequence:input.sequence};
+  playback:ended&&input.playback==='FAILED'?'FAILED':answeredAt&&ended?(input.playback==='COMPLETE'?'COMPLETE':'INTERRUPTED'):'UNKNOWN',sequence:input.sequence};
 }
 module.exports={TIME_ZONE,OWNER_UID,CONFIG,RECIPIENTS,DELIVERIES,TESTS,STATES,TERMINAL,hash,millis,rome,view,authorized,receipt};
