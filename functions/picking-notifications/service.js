@@ -2,6 +2,7 @@
 
 const { FieldValue, Timestamp } = require('firebase-admin/firestore');
 const c = require('./core');
+const callPolicy = require('./call-policy');
 const w = require('./write-queue');
 const { renderWriteMessage } = require('./write-mail-template');
 const { renderWhatsAppNotices } = require('./whatsapp-template');
@@ -12,6 +13,8 @@ const DELIVERIES = 'pickingEmailDeliveries';
 const WA_CONFIG = 'pickingWhatsAppConfig/system';
 const WA_RECIPIENTS = 'pickingWhatsAppRecipients';
 const WA_DELIVERIES = 'pickingWhatsAppDeliveries';
+const CALL_CONFIG = 'pickingCallConfig/system';
+const CALL_RECIPIENTS = 'pickingCallRecipients';
 const DIRECTORY_COLLECTIONS = ['powderUsers', 'amzInventoryDirectory', 'payrollDirectory'];
 
 function problem(status, message) {
@@ -61,7 +64,7 @@ function createService({ db, auth, scheduleRetry, logger = console, clock = Date
     return [...users.values()];
   }
 
-  function userRow(user, directory, settings = {}, whatsapp = {}) {
+  function userRow(user, directory, settings = {}, whatsapp = {}, calls = {}) {
     const access = c.accessFor(user, directory);
     const profile = directory.find(row => row.id === user.uid)?.data ||
       directory.find(row => row.id === c.email(user.email))?.data || {};
@@ -69,7 +72,7 @@ function createService({ db, auth, scheduleRetry, logger = console, clock = Date
     return {
       uid: user.uid, name: c.clean(user.displayName || profile.displayName || profile.name || user.email),
       email: Object.hasOwn(settings, 'email') ? settings.email : c.email(user.email), loginEmail: c.email(user.email),
-      whatsapp: whatsappRow(whatsapp), available,
+      whatsapp: whatsappRow(whatsapp), calls: callRow(calls), available,
       reason: !access.member ? 'Utente non abilitato' : user.emailVerified !== true ? 'Email da verificare' :
         settings.enabled && c.email(settings.accountEmail || settings.email) !== c.email(user.email) ? 'Email cambiata: disattiva e riattiva le notifiche.' :
         !user.metadata?.lastSignInTime ? 'Primo accesso da completare' : '',
@@ -85,69 +88,86 @@ function createService({ db, auth, scheduleRetry, logger = console, clock = Date
       lastSentAt: c.millis(d.lastSentAt), lastDeliveredAt: c.millis(d.lastDeliveredAt),
       lastReadAt: c.millis(d.lastReadAt), lastStatus: d.lastStatus || '', lastChannel: d.lastChannel || '' };
   }
+  function callRow(d = {}) {
+    return callPolicy.view(d);
+  }
+  function callSystem(d = {}) {
+    return { enabled: d.enabled === true, state: d.state || 'NOT_CONFIGURED',
+      online: clock() - c.millis(d.heartbeatAt) < 180000 };
+  }
   function whatsappSystem(d = {}) {
     return { enabled: d.enabled === true, state: d.state || 'UNPAIRED',
       online: clock() - c.millis(d.heartbeatAt) < 420000, lastTestSentAt: c.millis(d.lastTestSentAt) };
   }
   async function listRecipients() {
-    const [directory, settings, config, waSettings, waConfig] = await Promise.all([
+    const [directory, settings, config, waSettings, waConfig, callSettings, callConfig] = await Promise.all([
       readDirectory(), db.collection(RECIPIENTS).get(), db.doc(CONFIG).get(),
       db.collection(WA_RECIPIENTS).get(), db.doc(WA_CONFIG).get(),
+      db.collection(CALL_RECIPIENTS).get(), db.doc(CALL_CONFIG).get(),
     ]);
     const users = await getRegisteredUsers(directory);
     const byUid = new Map(settings.docs.map(s => [s.id, s.data()]));
     const byWa = new Map(waSettings.docs.map(s => [s.id, s.data()]));
+    const byCalls = new Map(callSettings.docs.map(s => [s.id, s.data()]));
     const rows = users.filter(user => c.validEmail(user.email) &&
-        (c.accessFor(user, directory).member || byUid.get(user.uid)?.enabled || byWa.get(user.uid)?.enabled))
-      .map(user => userRow(user, directory, byUid.get(user.uid), byWa.get(user.uid)))
+        (c.accessFor(user, directory).member || byUid.get(user.uid)?.enabled || byWa.get(user.uid)?.enabled || byCalls.get(user.uid)?.enabled))
+      .map(user => userRow(user, directory, byUid.get(user.uid), byWa.get(user.uid), byCalls.get(user.uid)))
       .sort((a, b) => a.name.localeCompare(b.name, 'it', { sensitivity: 'base' }));
-    for (const uid of new Set([...byUid.keys(), ...byWa.keys()])) {
-      const data = byUid.get(uid) || {}, wa = byWa.get(uid) || {};
-      if ((data.enabled || wa.enabled) && !users.some(user => user.uid === uid)) rows.push({
+    for (const uid of new Set([...byUid.keys(), ...byWa.keys(), ...byCalls.keys()])) {
+      const data = byUid.get(uid) || {}, wa = byWa.get(uid) || {}, calls = byCalls.get(uid) || {};
+      if ((data.enabled || wa.enabled || calls.enabled) && !users.some(user => user.uid === uid)) rows.push({
         uid, name: data.name || data.email || 'Utente non disponibile', email: data.email || '', loginEmail: '',
         available: false, reason: 'Account non disponibile', lastAccessAt: 0,
         enabled: data.enabled === true, revision: data.revision || 0, lastSentAt: c.millis(data.lastSentAt),
-        lastChannel: data.lastSentChannel || '', lastStatus: data.lastStatus || '', whatsapp: whatsappRow(wa),
+        lastChannel: data.lastSentChannel || '', lastStatus: data.lastStatus || '', whatsapp: whatsappRow(wa), calls: callRow(calls),
       });
     }
-    return { users: rows, ready: config.exists && !!config.data().activatedAt, whatsapp: whatsappSystem(waConfig.data()) };
+    return { users: rows, ready: config.exists && !!config.data().activatedAt, whatsapp: whatsappSystem(waConfig.data()), calls: callSystem(callConfig.data()) };
   }
   async function status() {
-    const [snap, wa, cfg] = await Promise.all([
+    const [snap, wa, cfg, callSnap, callCfg] = await Promise.all([
       db.collection(RECIPIENTS).get(), db.collection(WA_RECIPIENTS).get(), db.doc(WA_CONFIG).get(),
+      db.collection(CALL_RECIPIENTS).get(), db.doc(CALL_CONFIG).get(),
     ]);
     const mail = new Map(snap.docs.map(d => [d.id, d.data()]));
     const whatsapp = new Map(wa.docs.map(d => [d.id, d.data()]));
-    return { whatsapp: whatsappSystem(cfg.data()), users: [...new Set([...mail.keys(), ...whatsapp.keys()])].map(uid => {
+    const calls = new Map(callSnap.docs.map(d => [d.id, d.data()]));
+    return { whatsapp: whatsappSystem(cfg.data()), calls: callSystem(callCfg.data()), users: [...new Set([...mail.keys(), ...whatsapp.keys(), ...calls.keys()])].map(uid => {
       const d = mail.get(uid) || {};
       return { uid, ...(Object.hasOwn(d, 'email') ? { email: d.email } : {}),
         enabled: d.enabled === true, revision: d.revision || 0,
         lastSentAt: c.millis(d.lastSentAt), lastChannel: d.lastSentChannel || '',
-        lastStatus: d.lastStatus || '', lastQueuedAt: c.millis(d.lastQueuedAt), whatsapp: whatsappRow(whatsapp.get(uid)) };
+        lastStatus: d.lastStatus || '', lastQueuedAt: c.millis(d.lastQueuedAt), whatsapp: whatsappRow(whatsapp.get(uid)), calls: callRow(calls.get(uid)) };
     }) };
   }
 
   async function saveRecipient(actor, input) {
     const { uid, enabled, whatsappEnabled, revision, whatsappRevision } = input;
+    const updatesCalls = Object.hasOwn(input, 'callEnabled');
+    if (updatesCalls && (typeof input.callEnabled !== 'boolean' || !Number.isInteger(input.callRevision) || input.callRevision < 0)) {
+      throw problem(400, 'Selezione chiamata non valida.');
+    }
     const email = typeof input.email === 'string' ? c.email(input.email) : '';
     const phone = input.phone === '' ? '' : c.notificationPhone(input.phone);
     if (typeof uid !== 'string' || !/^[^/]{1,128}$/.test(uid) || typeof enabled !== 'boolean' ||
         typeof whatsappEnabled !== 'boolean' || !Number.isInteger(revision) || revision < 0 ||
         !Number.isInteger(whatsappRevision) || whatsappRevision < 0 || typeof input.email !== 'string' ||
         input.email.length > 254 || (email && !c.validEmail(email)) || (enabled && !email) ||
-        (input.phone !== '' && !phone) || (whatsappEnabled && !phone)) {
-      throw problem(400, 'Controlla email e numero WhatsApp, completo di prefisso internazionale.');
+        (input.phone !== '' && !phone) || ((whatsappEnabled || input.callEnabled === true) && !phone)) {
+      throw problem(400, 'Controlla email e numero telefonico, completo di prefisso internazionale.');
     }
     const directory = await readDirectory();
     let user = null;
     try { user = await auth.getUser(uid); } catch (e) { if (e.code !== 'auth/user-not-found') throw e; }
-    if ((enabled || whatsappEnabled) && (!user || !userRow(user, directory).available)) {
+    if ((enabled || whatsappEnabled || input.callEnabled === true) && (!user || !userRow(user, directory).available)) {
       throw problem(400, 'Questo utente non può ricevere notifiche.');
     }
     const mailRef = db.doc(RECIPIENTS + '/' + uid), waRef = db.doc(WA_RECIPIENTS + '/' + uid);
+    const callRef = db.doc(CALL_RECIPIENTS + '/' + uid);
     await db.runTransaction(async tx => {
-      const [mail, wa, cfg] = await tx.getAll(mailRef, waRef, db.doc(CONFIG));
-      const m = mail.data() || {}, w = wa.data() || {};
+      const [mail, wa, cfg, call] = await tx.getAll(mailRef, waRef, db.doc(CONFIG), callRef);
+      const m = mail.data() || {}, w = wa.data() || {}, currentCall = call.data() || {};
+      if (updatesCalls && (currentCall.revision || 0) !== input.callRevision) throw problem(409, 'Selezione chiamata cambiata. Aggiorna e riprova.');
       if (!cfg.data()?.activatedAt) throw problem(503, 'Servizio in attivazione.');
       if ((m.revision || 0) !== revision || (w.revision || 0) !== whatsappRevision) throw problem(409, 'Dati cambiati. Aggiorna e riprova.');
       const nextIndex = phone ? db.doc('pickingWhatsAppPhones/' + c.hash(phone)) : null;
@@ -158,6 +178,10 @@ function createService({ db, auth, scheduleRetry, logger = console, clock = Date
       const audit = { updatedAt: FieldValue.serverTimestamp(), updatedByUid: actor.uid };
       const mailChanged = m.enabled !== enabled || m.email !== email || (m.accountEmail || m.email) !== accountEmail;
       const waChanged = w.enabled !== whatsappEnabled || w.phone !== phone || w.accountEmail !== accountEmail;
+      const callChanged = updatesCalls && (currentCall.enabled !== input.callEnabled || currentCall.accountEmail !== accountEmail);
+      if (callChanged) tx.set(callRef, { ...audit, enabled: input.callEnabled, accountEmail, revision: input.callRevision + 1,
+        ...(input.callEnabled ? { enabledAt: FieldValue.serverTimestamp() } : {}),
+      }, { merge: true });
       if (mailChanged) tx.set(mailRef, { ...audit, email, accountEmail, enabled, revision: revision + 1,
         ...(user ? { name: userRow(user, directory).name } : {}),
         ...(enabled ? { enabledAt: FieldValue.serverTimestamp() } : {}),

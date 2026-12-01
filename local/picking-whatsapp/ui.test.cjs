@@ -16,7 +16,7 @@ const fixture = '<!doctype html><meta name="viewport" content="width=device-widt
   const browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_CHROME || '/usr/bin/chromium' });
   try {
     let conflict = false, sends = 0;
-    let person = { uid: 'worker', name: 'Dipendente prova', email: 'worker@example.invalid', loginEmail: 'worker@example.invalid', available: true, enabled: true, revision: 1, whatsapp: { phone: '', enabled: false, revision: 0 } };
+    let person = { uid: 'worker', name: 'Dipendente prova', email: 'worker@example.invalid', loginEmail: 'worker@example.invalid', available: true, enabled: true, revision: 1, calls: { enabled: false, revision: 0, lastCall: null }, whatsapp: { phone: '', enabled: false, revision: 0 } };
     const system = { online: true, state: 'READY', enabled: true };
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     await context.route('**/*', async route => {
@@ -24,12 +24,12 @@ const fixture = '<!doctype html><meta name="viewport" content="width=device-widt
       assert.ok(url.endsWith('/pickingEmailApi'));
       const b = route.request().postDataJSON();
       if (b.action === 'saveRecipient') {
-        if (conflict || b.revision !== person.revision || b.whatsappRevision !== person.whatsapp.revision) return route.fulfill({ status: 409, json: { error: 'Dati cambiati.' } });
-        person = { ...person, email: b.email, enabled: b.enabled, revision: person.revision + 1,
+        if (conflict || b.revision !== person.revision || b.whatsappRevision !== person.whatsapp.revision || b.callRevision !== person.calls.revision) return route.fulfill({ status: 409, json: { error: 'Dati cambiati.' } });
+        person = { ...person, email: b.email, enabled: b.enabled, revision: person.revision + 1, calls: { ...person.calls, enabled: b.callEnabled, revision: person.calls.revision + 1 },
           whatsapp: { ...person.whatsapp, enabled: b.whatsappEnabled, phone: b.phone.startsWith('+') ? b.phone : '+39' + b.phone, revision: person.whatsapp.revision + 1 } };
       }
       if (b.action === 'sendSummary') sends++;
-      return route.fulfill({ json: { users: [person], ready: true, whatsapp: system, queuedCount: 1 } });
+      return route.fulfill({ json: { users: [person], ready: true, whatsapp: system, calls: system, queuedCount: 1 } });
     });
     const page = await context.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.goto(base);
@@ -40,6 +40,7 @@ const fixture = '<!doctype html><meta name="viewport" content="width=device-widt
     });
     await page.locator('.pickingMailRow').waitFor();
     assert.equal(await page.locator('.pickingMailRow').count(), 1);
+    assert.equal(await page.getByRole('checkbox', { name: 'Chiamata per Dipendente prova' }).isChecked(), false);
     assert.equal(await page.getByRole('button', { name: /Invia prova/i }).count(), 0);
     await page.getByRole('checkbox', { name: 'WhatsApp per Dipendente prova' }).click();
     await page.getByRole('dialog').waitFor();
@@ -54,8 +55,11 @@ const fixture = '<!doctype html><meta name="viewport" content="width=device-widt
     await page.getByText('Salvato.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Aggiorna', exact: true }).click();
     await page.getByText('Scegli i canali. Tocca un dipendente per modificare i contatti.').waitFor();
-    assert.equal(person.enabled, false); assert.equal(person.whatsapp.enabled, true);
-    await page.locator('.pickingMailRow').click({ position: { x: 15, y: 90 } });
+    assert.equal(person.enabled, false); assert.equal(person.whatsapp.enabled, true); assert.equal(person.calls.enabled, false);
+    await page.getByRole('checkbox', { name: 'Chiamata per Dipendente prova' }).click();
+    await page.getByText('Salvato.', { exact: true }).waitFor();
+    assert.equal(person.calls.enabled, true); assert.equal(person.whatsapp.enabled, true); assert.equal(person.enabled, false);
+    await page.getByRole('button', { name: 'Dipendente prova', exact: true }).click();
     await page.getByRole('dialog').waitFor();
     assert.equal(await page.getByRole('textbox', { name: 'Numero WhatsApp' }).inputValue(), '+393331234567');
     await page.getByRole('textbox', { name: 'Numero WhatsApp' }).fill('+393339999999');
@@ -70,6 +74,13 @@ const fixture = '<!doctype html><meta name="viewport" content="width=device-widt
     await page.getByRole('button', { name: 'Aggiorna', exact: true }).click(); await page.getByText(/Lettura non confermata/).waitFor();
     assert.equal(await page.getByText(/ · Letto /).count(), 0);
     person.whatsapp.lastReadAt = Date.now(); await page.getByRole('button', { name: 'Aggiorna', exact: true }).click(); await page.getByText(/ · Letto /).waitFor();
+    for (const [state,label] of [['ANSWERED','Risposta'],['NO_ANSWER','Senza risposta'],['REJECTED','Rifiutata'],['BUSY','Occupato'],['FAILED','Errore'],['UNKNOWN','Esito da verificare']]) {
+      person.calls.lastCall = { id:'fixture',kind:'TEST',status:state,startedAt:Date.now(),endedAt:Date.now(),durationSeconds:8,playback:state==='ANSWERED'?'COMPLETE':'UNKNOWN' };
+      await page.getByRole('button', { name:'Aggiorna', exact:true }).click();
+      await page.locator('[data-call-log]').filter({hasText:label}).waitFor();
+      assert.equal(await page.locator('[data-call-log]').getAttribute('title') !== '', state === 'ANSWERED');
+    }
+    for (const width of [320,390,600]) { await page.setViewportSize({width,height:844}); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.setViewportSize({ width: 1180, height: 900 });
     assert.equal(await page.locator('.pickingMailRow').count(), 1);

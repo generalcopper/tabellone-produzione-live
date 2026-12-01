@@ -8102,7 +8102,7 @@ async function openPickingMail() {
   if (!state.user?.isAdmin || pickingHomeView() !== "notifications") return;
   try {
     if (!_pickingMailLoading)
-      _pickingMailLoading = import("./picking-notifications.js?v=fdd3d219bc43");
+      _pickingMailLoading = import("./picking-notifications.js?v=20b4b2732f00");
     const mod = await _pickingMailLoading;
     if (!state.user?.isAdmin || pickingHomeView() !== "notifications") return;
     if (!_pickingMailUi)

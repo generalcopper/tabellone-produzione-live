@@ -248,5 +248,5 @@ function retryDelay(delivery) {
 }
 
 module.exports = { PROJECT, REGION, URL, PREFIX, KIND, TIME_ZONE, MAIL_FROM, clean, skuKey, productTitle, email, hash, validEmail, millis, number,
-  notificationPhone, selectedForWhatsApp, whatsAppText, renderWhatsApp, isEnabled, accessFor, summarizeFba, summarizeFbm, newWork, selectedForEvent, buildMessage,
+  notificationPhone, selectedForWhatsApp, whatsAppText, renderWhatsApp, isEnabled, accessFor, isFba, summarizeFba, summarizeFbm, newWork, selectedForEvent, buildMessage,
   pendingTotals, pendingDetails, dailySlot, envelopeHash, deliveryOutcome, retryDelay };

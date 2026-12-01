@@ -66,7 +66,8 @@ async function connect(explicitPairing) {
     takeoverOnConflict: false, qrMaxRetries: 5, authTimeoutMs: 120000,
     webVersionCache: { type: 'local', path: path.join(data, 'web-cache') },
     puppeteer: { headless: true, executablePath: config.chromePath, timeout: 90000,
-      args: ['--disable-extensions', '--disable-background-networking', '--disable-component-update',
+      args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream',
+        '--disable-extensions', '--disable-background-networking', '--disable-component-update',
         '--disable-sync', '--no-first-run', '--js-flags=--max-old-space-size=192'] },
   });
   client = current;

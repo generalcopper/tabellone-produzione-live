@@ -81,3 +81,26 @@ const cereaService = createCereaService({db:getFirestore(), timestamp:() => Fiel
 exports.pickingAutoCerea = onDocumentWritten({
   ...runtime, document:'amzInventory/concamarise/items/{sku}', retry:true, timeoutSeconds:60,
 }, event => cereaService.onInventoryWritten(event));
+
+// Separate HMAC domain: the call key cannot authenticate WhatsApp message APIs.
+const { defineSecret } = require('firebase-functions/params');
+const { createHmac } = require('node:crypto');
+const callPolicy = require('./call-policy');
+const callService = require('./call-service').createCallService({ db: getFirestore(), auth: getAuth() });
+const callRootKey = defineSecret('PICKING_WHATSAPP_WORKER_KEY');
+exports.pickingCallApi = onRequest({
+  ...runtime, timeoutSeconds: 60, invoker: 'public', secrets: [callRootKey],
+}, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (req.method !== 'POST') return res.status(405).json({error:'Metodo non consentito.'});
+  if (!req.rawBody || req.rawBody.length > 4096) return res.status(413).json({error:'Richiesta non valida.'});
+  const key = createHmac('sha256', callRootKey.value()).update('lg-picking-whatsapp-calls-v1').digest('hex');
+  if (!callPolicy.authorized(key, req.headers['x-picking-call-time'], req.headers['x-picking-call-signature'], req.rawBody)) {
+    return res.status(401).json({error:'Autenticazione richiesta.'});
+  }
+  try { return res.json(await callService.worker(req.body)); }
+  catch (error) {
+    if (!error.status) logger.error('picking_call_api_failed', {code:String(error.code||'internal')});
+    return res.status(error.status||500).json({error:error.status?error.message:'Servizio momentaneamente non disponibile.'});
+  }
+});

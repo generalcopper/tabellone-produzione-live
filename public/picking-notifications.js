@@ -9,10 +9,12 @@ export function createPickingNotifications({ root, getUser, isActive }) {
   const node = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
   const time = value => new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
   const emptyWa = () => ({ enabled: false, phone: '', revision: 0 });
+  const emptyCalls = () => ({ enabled: false, revision: 0, lastCall: null });
   const health = node('p', 'pickingChannelHealth'); health.setAttribute('data-wa-status', '');
   const head = root.querySelector('.pickingMailHead');
   (head || list).before(health);
-  head?.replaceChildren(node('span', '', 'Dipendente'), node('span', '', 'Email'), node('span', '', 'WhatsApp'));
+  head?.replaceChildren(node('span', '', 'Dipendente'), node('span', '', 'Email'), node('span', '', 'WhatsApp'), node('span', '', 'Chiamata'));
+  const callHealth = node('p', 'pickingChannelHealth'); callHealth.setAttribute('data-call-status', ''); health.after(callHealth);
   const dialog = node('dialog', 'pickingContactDialog');
   const form = node('form', 'pickingContactForm');
   const title = node('h3', '', 'Contatti del dipendente'); title.id = 'pickingContactTitle';
@@ -38,6 +40,7 @@ export function createPickingNotifications({ root, getUser, isActive }) {
     for (const r of rows.values()) {
       r.mail.disabled = blocked || (!r.data.available && !r.data.enabled);
       r.wa.disabled = blocked || (!r.data.available && !r.data.whatsapp.enabled);
+      r.call.disabled = blocked || (!r.data.available && !r.data.calls.enabled);
     }
     save.disabled = blocked; cancel.disabled = blocked;
     save.textContent = editing?.row.saving ? 'Salvataggio…' : 'Salva';
@@ -55,11 +58,18 @@ export function createPickingNotifications({ root, getUser, isActive }) {
     return result;
   }
   function paint(row, data = {}) {
-    row.data = { ...row.data, ...data, whatsapp: { ...(row.data.whatsapp || emptyWa()), ...(data.whatsapp || {}) } };
+    row.data = { ...row.data, ...data, whatsapp: { ...(row.data.whatsapp || emptyWa()), ...(data.whatsapp || {}) }, calls: { ...(row.data.calls || emptyCalls()), ...(data.calls || {}) } };
     const u = row.data, w = u.whatsapp;
     row.name.textContent = u.name;
     row.contact.textContent = [u.email, w.phone].filter(Boolean).join(' · ');
-    row.mail.checked = !!u.enabled; row.wa.checked = !!w.enabled;
+    row.mail.checked = !!u.enabled; row.wa.checked = !!w.enabled; row.call.checked = u.calls.enabled === true;
+    const call = u.calls.lastCall;
+    const callLabels = { PREPARING: 'Preparazione', DIALING: 'In corso', RINGING: 'Squilla', ANSWERED: 'Risposta', NO_ANSWER: 'Senza risposta', REJECTED: 'Rifiutata', BUSY: 'Occupato', FAILED: 'Errore', CANCELLED: 'Annullata', UNKNOWN: 'Esito da verificare' };
+    row.callLog.textContent = 'Chiamata WhatsApp · ' + (call ? (call.kind === 'TEST' ? 'Prova · ' : '') + (callLabels[call.status] || 'Esito da verificare') +
+      (call.startedAt ? ' · ' + time(call.startedAt) : '') + (call.status === 'ANSWERED' && call.endedAt ? ' · ' + call.durationSeconds + ' s' : '') +
+      (call.playback === 'COMPLETE' ? ' · Messaggio riprodotto' : call.playback === 'INTERRUPTED' ? ' · Messaggio interrotto' : '') : 'Nessuna chiamata');
+    row.callLog.title = call?.status === 'ANSWERED' ? 'Risposta confermata da WhatsApp. Il messaggio riprodotto non conferma che sia stato ascoltato.' : '';
+    row.callLog.classList.toggle('pickingMailError', ['FAILED', 'UNKNOWN'].includes(call?.status));
     row.emailLog.textContent = 'Email · ' + (u.lastSentAt ? 'Ultimo invio ' + time(u.lastSentAt) : 'Nessun invio');
     row.waLog.textContent = 'WhatsApp · ' + (w.lastSentAt ? 'Ultimo invio ' + time(w.lastSentAt) : 'Nessun invio') +
       (w.lastSentAt ? (w.lastReadAt ? ' · Letto ' + time(w.lastReadAt) : w.lastDeliveredAt ? ' · Consegnato · Lettura non confermata' : ' · Lettura non confermata') : '');
@@ -69,6 +79,8 @@ export function createPickingNotifications({ root, getUser, isActive }) {
     row.detail.classList.toggle('pickingMailError', !u.reason && ['ERROR', 'UNKNOWN', 'REJECTED'].some(s => [u.lastStatus, w.lastStatus].includes(s)));
   }
   function apply(result, full = false) {
+    if (result.calls) { const c = result.calls; callHealth.textContent = c.state === 'NOT_CONFIGURED' ? 'Chiamate WhatsApp in preparazione · solo Amazon FBA alle 14:00' :
+      !c.online ? 'Chiamate WhatsApp non raggiungibili' : c.state === 'READY' ? (c.enabled ? 'Chiamate WhatsApp pronte · solo Amazon FBA alle 14:00' : 'Chiamate WhatsApp in pausa') : 'Chiamate WhatsApp da verificare'; }
     if (result.whatsapp) {
       const w = result.whatsapp; waSystem = w;
       health.textContent = !w.online ? 'WhatsApp non raggiungibile' : w.state === 'READY' ? (w.enabled ? 'WhatsApp collegato' : 'WhatsApp collegato · avvisi in pausa') :
@@ -86,17 +98,19 @@ export function createPickingNotifications({ root, getUser, isActive }) {
         const identity = node('div', 'pickingMailIdentity');
         const name = node('button', 'pickingMailName'); name.type = 'button';
         const contact = node('span', 'pickingMailAddress');
-        const emailLog = node('span', 'pickingMailDetail'), waLog = node('span', 'pickingMailDetail'), detail = node('span', 'pickingMailDetail pickingMailState');
-        identity.append(name, contact, emailLog, waLog, detail);
+        const emailLog = node('span', 'pickingMailDetail'), waLog = node('span', 'pickingMailDetail'), callLog = node('span', 'pickingMailDetail'), detail = node('span', 'pickingMailDetail pickingMailState');
+        callLog.setAttribute('data-call-log', '');
+        identity.append(name, contact, emailLog, waLog, callLog, detail);
         const flag = channel => { const label = node('label', 'pickingChannelFlag'); const checkbox = node('input', 'pickingMailCheckbox'); checkbox.type = 'checkbox';
           checkbox.setAttribute('aria-label', channel + ' per ' + u.name); label.append(checkbox, node('span', '', channel)); return { label, checkbox }; };
-        const mail = flag('Email'), wa = flag('WhatsApp'); item.append(identity, mail.label, wa.label); list.append(item);
-        row = { item, name, contact, emailLog, waLog, detail, mail: mail.checkbox, wa: wa.checkbox, saving: false, data: { whatsapp: emptyWa() } };
+        const mail = flag('Email'), wa = flag('WhatsApp'), call = flag('Chiamata'); item.append(identity, mail.label, wa.label, call.label); list.append(item);
+        row = { item, name, contact, emailLog, waLog, callLog, detail, mail: mail.checkbox, wa: wa.checkbox, call: call.checkbox, saving: false, data: { whatsapp: emptyWa(), calls: emptyCalls() } };
         rows.set(u.uid, row);
         name.addEventListener('click', () => openContact(row));
         item.addEventListener('click', e => { if (!e.target.closest('button,input,label')) openContact(row); });
         mail.checkbox.addEventListener('change', () => toggle(row, 'enabled', mail.checkbox.checked));
         wa.checkbox.addEventListener('change', () => toggle(row, 'whatsappEnabled', wa.checkbox.checked));
+        call.checkbox.addEventListener('change', () => toggle(row, 'callEnabled', call.checkbox.checked));
       }
       if (!row.saving) paint(row, u);
     }
@@ -105,17 +119,18 @@ export function createPickingNotifications({ root, getUser, isActive }) {
   }
   function payload(row, changes = {}) {
     return { action: 'saveRecipient', uid: row.data.uid, email: row.data.email || '', phone: row.data.whatsapp.phone || '',
-      enabled: !!row.data.enabled, whatsappEnabled: !!row.data.whatsapp.enabled,
+      enabled: !!row.data.enabled, whatsappEnabled: !!row.data.whatsapp.enabled, callEnabled: row.data.calls.enabled === true, callRevision: row.data.calls.revision || 0,
       revision: row.data.revision || 0, whatsappRevision: row.data.whatsapp.revision || 0, ...changes };
   }
   function openContact(row, changes = {}) {
     if (busy() || editing) return;
     editing = { row, base: payload(row, changes) }; person.textContent = row.data.name;
     email.value = row.data.email || ''; phone.value = row.data.whatsapp.phone || '';
-    email.required = editing.base.enabled; phone.required = editing.base.whatsappEnabled;
+    email.required = editing.base.enabled; phone.required = editing.base.whatsappEnabled || editing.base.callEnabled;
     error.textContent = ''; phone.setCustomValidity(''); email.setCustomValidity('');
-    hint.textContent = changes.whatsappEnabled && !phone.value ? 'Inserisci il numero per attivare WhatsApp.' : 'Contatti per gli avvisi di Picking. L’accesso del dipendente non cambia.';
-    dialog.showModal(); controls(); (changes.whatsappEnabled && !phone.value ? phone : email).focus();
+    const needsPhone = (changes.whatsappEnabled || changes.callEnabled) && !phone.value;
+    hint.textContent = needsPhone ? 'Inserisci il numero WhatsApp del dipendente.' : 'Contatti per gli avvisi e le chiamate WhatsApp di Picking. L’accesso del dipendente non cambia.';
+    dialog.showModal(); controls(); (needsPhone ? phone : email).focus();
   }
   function closeContact() { if (editing?.row.saving) return; const row = editing?.row; editing = null; dialog.close(); email.value = ''; phone.value = ''; error.textContent = ''; if (row) paint(row); controls(); row?.name.focus(); }
   cancel.addEventListener('click', closeContact);
@@ -138,7 +153,7 @@ export function createPickingNotifications({ root, getUser, isActive }) {
     } finally { if (expected === session) controls(); }
   }
   function toggle(row, channel, enabled) {
-    if (enabled && ((channel === 'enabled' && !row.data.email) || (channel === 'whatsappEnabled' && !row.data.whatsapp.phone))) {
+    if (enabled && ((channel === 'enabled' && !row.data.email) || (['whatsappEnabled', 'callEnabled'].includes(channel) && !row.data.whatsapp.phone))) {
       paint(row); openContact(row, { [channel]: true }); return;
     }
     void persist(row, payload(row, { [channel]: enabled }));
@@ -177,6 +192,6 @@ export function createPickingNotifications({ root, getUser, isActive }) {
     open() { const uid = getUser()?.uid || ''; if (owner !== uid) this.reset(); owner = uid; void load(); if (!timer) timer = setInterval(updateStatus, 30000); },
     close() { if (timer) clearInterval(timer); timer = null; if (editing && !editing.row.saving) closeContact(); },
     reset() { session++; epoch++; if (timer) clearInterval(timer); timer = null; owner = ''; loading = false; sending = false; requestId = ''; editing = null; waSystem = {};
-      if (dialog.open) dialog.close(); email.value = ''; phone.value = ''; person.textContent = ''; error.textContent = ''; rows.clear(); list.replaceChildren(); health.textContent = ''; feedback(''); controls(); },
+      if (dialog.open) dialog.close(); email.value = ''; phone.value = ''; person.textContent = ''; error.textContent = ''; rows.clear(); list.replaceChildren(); health.textContent = ''; callHealth.textContent = ''; feedback(''); controls(); },
   };
 }
