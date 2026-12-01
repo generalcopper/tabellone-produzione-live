@@ -1,41 +1,43 @@
 # Chiamate WhatsApp per Amazon FBA
 
-Chiamate dallo stesso account WhatsApp del NUC, con voce italiana maschile Nicola (Kokoro) generata sul NUC. Nessun collegamento al centralino General Copper. Audio già preparato prima della chiamata; nessun servizio TTS esterno.
+Chiamate dallo stesso account WhatsApp del NUC, con voce maschile Ryan di Qwen3-TTS generata interamente sul NUC. Audio preparato prima della chiamata e riprodotto dal thread audio del browser. Nessun collegamento al centralino General Copper.
 
 ## Regole
 
-- Nuovo flag Chiamata indipendente da Email e WhatsApp, assente = falso. Nessuna migrazione automatica dei consensi.
-- Soltanto preparazioni Amazon FBA effettivamente aperte, ricontrollate dal backend prima della concessione del tentativo.
-- Inizio esclusivamente nel minuto 14:00 Europe/Rome, inclusa ora legale. Nessun recupero dopo il minuto, né richiamata dopo esito incerto.
-- Massimo un tentativo al giorno per destinatario e per numero. La sessione WhatsApp effettua una chiamata per volta; eventuali destinatari che non rientrano nel minuto non vengono chiamati in ritardo.
-- Test soltanto sul contatto del titolare, con autorizzazione monouso di pochi minuti. Non abilita il suo flag permanente.
-- Consenso, account, numero e revisioni ricontrollati al momento dell'avvio. Credenziale derivata con dominio HMAC separato, inutilizzabile per l'API messaggi.
-- Esito dell'ultima chiamata in Picking. Risposta confermata dal collegamento; audio riprodotto non equivale a conferma di ascolto.
+- Flag Chiamata indipendente da Email e WhatsApp; assente significa disattivato. Tutti i flag chiamata restano disattivati finché l'amministratore li sceglie.
+- Soltanto preparazioni Amazon FBA ancora aperte, ricontrollate dal backend prima della concessione del tentativo.
+- Avvio nel minuto 14:00 Europe/Rome, inclusa ora legale. Nessun recupero dopo il minuto e nessuna richiamata automatica.
+- Un tentativo al giorno per destinatario e per numero. Una chiamata alla volta; eventuali destinatari che non rientrano nel minuto non vengono chiamati in ritardo.
+- Test soltanto sul numero salvato del titolare, con autorizzazione monouso di pochi minuti. Non abilita il suo flag permanente.
+- Consenso, account, numero e revisioni ricontrollati all'avvio. Credenziale HMAC separata da quella dei messaggi.
+- Picking mostra risposta, senza risposta, rifiuto, occupato, errore, esito incerto e risultato dell'audio. La riproduzione completa non equivale a conferma di ascolto umano.
 
-## Componenti
+## Trasporto
 
-`functions/picking-notifications/call-service.js`: controllo server, tentativi atomici, ricevute ordinate, recupero degli esiti incerti. `pickingCallConfig/system.enabled` resta falso durante il collaudo.
+`worker.cjs` è il servizio LocalService LGTrading Picking Calls, collegato al browser WhatsApp esistente. Registro persistente prima del tentativo; si ritentano le ricevute, mai la chiamata.
 
-`worker.cjs`: servizio LocalService separato, collegato al browser WhatsApp esistente. Registro persistente prima di ogni tentativo, ricevute ritentabili ma chiamate mai ritentate automaticamente. Task LGTrading Picking Calls.
+`transport.cjs` controlla soltanto la propria chiamata. `call-microphone.cjs` collega la sorgente sintetica sia al controllo iniziale WAGetUserMedia sia all'ingresso nativo voipAcquireMediaStream. Le chiamate estranee e le altre operazioni passano alle funzioni originali.
 
-`voice.cjs` e `install-voice.cjs`: modello Nicola già presente nella cache NUC, verifiche SHA-256, sintesi locale isolata. I modelli non restano caricati nel servizio chiamate.
+`call-audio-clock.cjs` usa il sink silenzioso di Chromium per i contesti audio della chiamata: nel browser LocalService l'uscita fisica fermava il clock degli AudioWorklet. `audio-stream.cjs` usa un buffer WebAudio già caricato, evitando il ritmo variabile dei timer JavaScript. L'audio parte solo dopo risposta, acquisizione nativa attiva e microfono non silenziato. La fine del messaggio richiede anche il segnale vocale rilevato da WhatsApp. Funzioni, permessi e risorse vengono ripristinati alla chiusura.
 
-`transport.cjs` e `audio-stream.cjs`: controllo di una sola chiamata propria e flusso PCM sintetico, senza microfono fisico o gestione delle chiamate in ingresso. Ripristino del collegamento microfono e del permesso al termine. Browser avviato con le opzioni audio richieste da WhatsApp Web. Nessun aggiornamento della libreria WhatsApp installata.
+La libreria WhatsApp installata non è stata aggiornata. Al browser esistente sono aggiunte soltanto le opzioni autoplay e consenso microfono richieste dalle chiamate.
 
-`call-audio-clock.cjs`: durante la sola chiamata sintetica, i nuovi AudioContext usano il sink silenzioso di Chromium. Nel browser eseguito come LocalService, il sink fisico fermava l'elaborazione quando entrava un AudioWorklet. Il costruttore e il metodo setSinkId vengono ripristinati alla chiusura. Verifica prima di comporre il numero: il clock deve avanzare. Il completamento del messaggio richiede anche il segnale vocale rilevato da WhatsApp; in caso contrario l'esito audio è FAILED (Audio non riuscito).
+## Voce locale
 
-`call-microphone.cjs`: sorgente sintetica collegata anche all'ingresso nativo attuale di WhatsApp (`voipAcquireMediaStream`), oltre al controllo iniziale `WAGetUserMedia`. La ricerca del dispositivo restituisce la sorgente virtuale durante la sola chiamata propria. Le chiamate estranee e le altre operazioni del backend continuano sul percorso originale. Tutte le funzioni intercettate vengono ripristinate al termine.
+`setup-expressive-voice.cjs` prepara Python 3.12.16 e dipendenze in voice-runtime, senza modificare PATH. Versioni in requirements-voice.lock.txt. Il runtime Microsoft C++ x64, necessario a PyTorch, è installato da Microsoft dopo verifica della firma, senza riavvio; procedura in install-speech-runtime.ps1.
 
-`native-capture-probe.cjs`: inizializza la classe di acquisizione nativa di WhatsApp, senza comporre numeri, e misura il segnale prima della codifica. Verifica NUC: 34304 campioni vocali, picco 0,627, ingresso sintetico attivo e nessun ripiego sul silenzio. Cleanup prima di uscire.
+`download-expressive-voice.py` scarica il modello ufficiale Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice, revisione 85e237c12c027371202489a0ec509ded67b5e4b5, e verifica i file con gli hash pubblicati. Il modello comprende il tokenizer vocale.
 
-`worklet-probe.cjs`: diagnostica sul NUC senza chiamate e senza microfono fisico. Prima della correzione: clock fermo, zero campioni acquisiti. Dopo: clock +2,21 s, 101888 campioni vocali acquisiti, picco 0,628. Non sostituisce il collaudo sul telefono.
+`expressive-voice.py` genera test e promemoria FBA con Ryan in italiano, in modalità offline, CPU limitata a due thread e priorità ridotta. Richiede almeno 4,5 GiB disponibili e si arresta se la memoria disponibile scende sotto 1,5 GiB. Il modello viene scaricato dalla memoria alla fine. L'argomento fba rigenera solo il promemoria.
 
-## Collaudo e pubblicazione
+I candidati restano in data/voice-candidate. Dopo verifica, con il task chiamate fermo, `promote-expressive-voice.cjs` aggiorna i WAV mantenendo i nomi originali e una copia della voce precedente. Il worker verifica formato, identità della voce e SHA-256 prima della chiamata. Nicola/Kokoro e i relativi script rimangono disponibili come ripristino; la voce Paola del kiosk è invariata.
 
-71 test backend/emulatore passati, compresi consensi, revisioni, classificazione FBA, fuso orario, duplicati, numero condiviso, prove riservate al titolare e ricevute tardive. Test UI dei tre flag e degli esiti a 320/390/600 px passati. Test locale del trasporto: grant scaduto, solo microfono sintetico, chiamata estranea protetta, ripristino delle risorse.
+## Verifiche e pubblicazione
 
-Verifica interna NUC del PCM attraverso RTP/Opus: 151 pacchetti, 144960 campioni decodificati, RMS 0.1152, picco 0.7410; nessuna chiamata telefonica durante questa misura. Collaudo reale del 1 dicembre 2026, 14:57 Europe/Rome: risposta, ingresso nativo con segnale vocale valido, messaggio completo, avvio audio 1 ms dopo il collegamento. Il titolare ha confermato che funziona. La qualità timbrica di Nicola è stata giudicata troppo robotica ed è in revisione; tutti i consensi chiamata restano disattivati.
+71 test backend/emulatore passati: consensi, revisioni, classificazione FBA, ora legale, duplicati, numero condiviso, prove riservate al titolare e ricevute tardive. Test UI dei tre flag e degli esiti a 320/390/600 px passati. Test trasporto: grant scaduto, acquisizione sintetica nativa, sink silenzioso, esiti reali, ripristino e chiamata estranea protetta.
 
-Pubblicazione API limitata a pickingEmailApi e pickingCallApi. Hosting clona la versione live e sostituisce soltanto picking-notifications.js/.css, picking.js e picking.html, preservando gli altri file.
+`native-capture-probe.cjs` misura la sorgente nell'acquisizione interna di WhatsApp senza comporre numeri; `worklet-probe.cjs` controlla il rendering WebAudio. La prova reale del 1 dicembre 2026 alle 15:16 Europe/Rome con Ryan ha registrato risposta, segnale vocale, messaggio completo e avvio audio nello stesso ciclo di osservazione della risposta. Il titolare ha confermato il funzionamento e approvato la voce.
 
-Riferimento tecnico sperimentale esaminato: https://github.com/wwebjs/whatsapp-web.js/pull/201825 (head 198f7ad4fd9c7e00af6cf1d78a0c57a6666cf187). Le API VoIP interne possono cambiare; in caso di indisponibilità si interrompe il tentativo e non si deduce un esito positivo.
+Pubblicazione API limitata a pickingEmailApi e pickingCallApi. Hosting clona il live e sostituisce soltanto picking-notifications.js/.css, picking.js e picking.html, preservando gli altri 255 file.
+
+Riferimenti tecnici: https://github.com/wwebjs/whatsapp-web.js/pull/201825 e https://github.com/QwenLM/Qwen3-TTS. Le API VoIP interne possono cambiare; in caso di indisponibilità si interrompe il tentativo senza dedurre un esito positivo.

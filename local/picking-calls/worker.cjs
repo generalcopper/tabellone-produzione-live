@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{createHmac,createHash}=require('node:crypto');
 const transport=require('./transport.cjs');
+const voice={id:'qwen3_ryan',engine:'qwen3-tts'};
 const root=__dirname,data=path.join(root,'data'),endpoint='https://europe-west1-tabellone-produzione-liv-e313e.cloudfunctions.net/pickingCallApi';
 const key=fs.readFileSync(path.join(root,'worker.key'),'utf8').trim();
 if(!/^[a-f0-9]{64}$/.test(key))throw Error('Invalid call credential');
@@ -34,7 +35,7 @@ async function run(candidate){
   const target=await api({action:'target',...candidate});if(!target.allowed)return;
   const name=candidate.kind==='TEST'?'test':'fba',audio=fs.readFileSync(path.join(data,name+'.wav'));
   const hash=createHash('sha256').update(audio).digest('hex'),meta=JSON.parse(fs.readFileSync(path.join(data,name+'.json'),'utf8'));
-  if(hash!==meta.sha256||meta.voice!=='im_nicola'||meta.local!==true)throw Error('Local voice integrity failed');
+  if(hash!==meta.sha256||meta.voice!==voice.id||meta.engine!==voice.engine||meta.local!==true)throw Error('Local voice integrity failed');
   const conn=await transport.connect();browser=conn.browser;page=conn.page;
   prepared=await transport.prepare(page,audio,target.phone,async state=>{
    if(!grant?.allowed)return;
@@ -60,7 +61,7 @@ async function run(candidate){
   try{await drain();}catch{log('receipt_pending');}
  }
 }
-function status(){fs.writeFileSync(statusFile,JSON.stringify({pid:process.pid,state:ready()?'READY':'ERROR',updatedAt:new Date().toISOString(),bridgeLastSuccessAt:lastSuccess?new Date(lastSuccess).toISOString():null,transport:'WHATSAPP_WEB',voice:'im_nicola',pendingReceipts:journal.receipts.length}));}
+function status(){fs.writeFileSync(statusFile,JSON.stringify({pid:process.pid,state:ready()?'READY':'ERROR',updatedAt:new Date().toISOString(),bridgeLastSuccessAt:lastSuccess?new Date(lastSuccess).toISOString():null,transport:'WHATSAPP_WEB',voice:voice.id,pendingReceipts:journal.receipts.length}));}
 async function main(){
  if(fs.existsSync(lock)){const old=JSON.parse(fs.readFileSync(lock,'utf8'));try{process.kill(old.pid,0);throw Error('Call worker already running');}catch(e){if(e.code!=='ESRCH')throw e;}fs.unlinkSync(lock);}
  fs.writeFileSync(lock,JSON.stringify({pid:process.pid}),{flag:'wx'});
