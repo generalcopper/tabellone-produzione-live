@@ -208,3 +208,85 @@ test('local AI varies waste reminders without receiving recipient identity or ch
   assert.doesNotMatch(JSON.stringify(request),/Marco|393331234567|2026-/);
   for(const text of results){assert.match(text,/carta e il cartone/);assert.match(text,/stasera|questa sera/);}
 });
+
+const liquidRows = [
+  { id: 'liquid-a', title: 'Olio di Neem 1 L', sku: 'NEEM-1', qty: 600, unit: 'pz' },
+  { id: 'liquid-b', title: 'Sapone molle 500 ml', sku: 'SOAP-500', qty: 600, unit: 'pz' },
+  { id: 'liquid-c', title: 'Olio di lino 500 ml', sku: 'LIN-500', qty: 600, unit: 'pz' },
+  { id: 'liquid-d', title: 'Olio di cocco 500 ml', sku: 'COCO-500', qty: 600, unit: 'pz' },
+];
+function liquidNotice(source, changeKind = 'added', rows = liquidRows) {
+  const { renderWhatsApp } = require('../../functions/picking-notifications/whatsapp-template');
+  return noticeContext({ kind: 'notice', channel: 'WRITE', changeKind,
+    text: renderWhatsApp({ type: 'write', channel: 'WRITE', changeKind, sourceId: source.id, details: { products: rows } }) },
+  { user: { displayName: 'Marco Rossi' } });
+}
+test('four simultaneous products keep four distinct notices with the affected product, its amount and full total', () => {
+  for (const row of liquidRows) {
+    const context = liquidNotice(row);
+    assert.deepEqual(context.productionChange, { kind: 'added', title: row.title, qty: 600, unit: 'pz' });
+    const variants = new Set();
+    for (let v = 0; v < 64; v++) {
+      const text = messageParts(context, morning, v).text; variants.add(text);
+      assert.ok(text.includes(row.title)); assert.match(text, /600 pezzi/);
+      assert.match(text, /4 prodotti/); assert.match(text, /totale di 2\.400 pezzi/);
+      assert.ok(text.indexOf(row.title) < text.indexOf('2.400'));
+      for (const other of liquidRows.filter(x => x.id !== row.id)) assert.ok(!text.includes(other.title));
+      assert.doesNotMatch(text, /BRT|Amazon|SKU|Codice:|[\n*•]/);
+      assert.ok(text.length < 430);
+    }
+    assert.equal(variants.size, 64);
+  }
+});
+test('quantity changes are updates to that product, never a new addition or an invented delta', () => {
+  const rows = liquidRows.map((r, i) => ({ ...r, qty: i === 1 ? 750 : 600 }));
+  const context = liquidNotice(rows[1], 'quantity', rows);
+  assert.equal(context.productionChange.kind, 'quantity');
+  for (let v = 0; v < 64; v++) {
+    const text = messageParts(context, morning, v).text;
+    assert.ok(text.includes(rows[1].title)); assert.match(text, /750 pezzi/); assert.match(text, /2\.550 pezzi/);
+    assert.doesNotMatch(text, /appena aggiunto|nuovo prodotto|nuova aggiunta|entrato in coda|150 pezzi/);
+  }
+});
+test('affected product remains identifiable in a truncated queue and kg quantities remain pieces', () => {
+  const rows = Array.from({ length: 130 }, (_, i) => ({ id: 'long-' + i, title: 'Prodotto di prova ' + i + ' 500 ml', sku: 'CODE-' + i, qty: 600, unit: i === 129 ? 'kg' : 'pz' }));
+  const context = liquidNotice(rows[129], 'added', rows), text = messageParts(context, morning).text;
+  assert.equal(context.productionChange.title, rows[129].title);
+  assert.match(text, /600 pezzi/); assert.match(text, /130 prodotti/); assert.match(text, /78\.000 pezzi/);
+  assert.doesNotMatch(text, /600 kg|voci non riportate/);
+});
+test('unmarked, ambiguous, malformed or conflicting product markers never select an unrelated item', () => {
+  const header = '*Linea liquidi · Da produrre*\nTotale: *4 prodotti · 2.400 pz*\n\n';
+  const marked = '1. *Olio di Neem 1 L* — *600 pz* · *NUOVO*';
+  for (const [body, kind] of [
+    ['1. *Olio di Neem 1 L* — *600 pz*', 'added'],
+    [marked + '\n2. *Altro prodotto* — *600 pz* · *NUOVO*', 'added'],
+    [marked, 'quantity'],
+    ['1. *https://example.com* — *600 pz* · *NUOVO*', 'added'],
+  ]) {
+    const context = noticeContext({ channel: 'WRITE', text: header + body, changeKind: kind });
+    assert.equal(context.productionChange, null);
+    assert.doesNotMatch(messageParts(context, morning).text, /Olio di Neem|Altro prodotto|example\.com/);
+  }
+  assert.equal(noticeContext({ channel: 'WRITE', text: 'Other\n' + marked }).productionChange, null);
+});
+test('undefined quantities, decimals and singular units are stated accurately for the affected product', () => {
+  for (const [qty, unit, expected] of [[1, 'kg', /1 pezzo/], [1, 'lt', /1 litro/], [25.5, 'l', /25,5 litri/], [null, 'pz', /quantità da definire/]]) {
+    const row = { ...liquidRows[0], qty, unit, qtyText: 'Da definire' };
+    const text = messageParts(liquidNotice(row, 'added', [row]), morning).text;
+    assert.match(text, expected); assert.doesNotMatch(text, /0 pezzi|600 pezzi/);
+  }
+});
+test('AI varies product notices while names and quantities stay exact and absent from its style prompt', async () => {
+  let sent, mode;
+  const compose = createComposer({ ...base, onResult: value => { mode = value; }, fetchImpl: async (url, opts) => {
+    if (url.endsWith('/health')) return healthy;
+    sent = opts.body; return modelReply({ choice: 2 });
+  } });
+  const context = liquidNotice(liquidRows[0]), results = [];
+  for (let i = 0; i < 10; i++) results.push(await compose({ conversation: context }, { phone: '+393331234567', id: 'liquid-' + i }));
+  assert.equal(mode, 'local'); assert.equal(new Set(results.slice(0, 8)).size, 8);
+  assert.doesNotMatch(sent, /Marco|Olio di Neem|600|2\.400|2400|393331234567/);
+  assert.match(sent, /Nome prodotto/);
+  for (const text of results) { assert.match(text, /Olio di Neem 1 L/); assert.match(text, /600 pezzi/); assert.match(text, /2\.400 pezzi/); }
+});

@@ -401,3 +401,32 @@ Il calendario indica esposizione 21–24 della sera precedente: il WhatsApp dell
 16:30 è un promemoria anticipato. Il 2 dicembre contiene CARTA; il primo avviso
 previsto è quindi il 1 dicembre alle 16:30. Per il 2027 serviranno le nuove date
 ufficiali nel medesimo calendario cloud; il servizio non le estrapola.
+
+
+## Avvisi specifici per prodotto sulla linea liquidi — 3 dicembre 2026
+
+Quattro prodotti inseriti insieme, da 600 pezzi ciascuno, generavano quattro
+avvisi corretti per evento ma il testo colloquiale mostrava soltanto il medesimo
+totale di 2.400 pezzi. Il titolare conferma un messaggio per prodotto aggiunto.
+La versione `2026-12-03-liquid-product-notices` conserva quindi il nome e la
+quantità della sola riga marcata dal produttore come NUOVO, seguiti dal totale
+della linea. QUANTITÀ AGGIORNATA indica il nuovo valore della riga, senza
+presentarlo come nuova aggiunta né inventare una differenza.
+
+Il dettaglio viene estratto dal formato verificato già in coda, che mantiene
+sempre la riga interessata anche nei riepiloghi troncati. Marcature ambigue o
+incoerenti non scelgono un altro prodotto. Le quantità mancanti restano da
+definire; la convenzione kg come pezzi resta limitata al testo della linea.
+L'IA locale varia tra 64 formulazioni con nome/quantità inseriti dal programma:
+nessun dato reale viene passato al modello nella selezione dello stile.
+
+Cadenza, destinatari, numero di messaggi per evento, registro di deduplicazione
+e fonti di produzione rimangono invariati. Nessuna lettura aggiuntiva cloud.
+Aggiornamento limitato al modulo condiviso conversation.cjs nel backend
+pickingWhatsAppApi e nel worker NUC, con riavvio del solo servizio WhatsApp.
+
+Verifiche: 35 test locali e 47 backend/emulatore isolato superati; 23 test del
+testo ripetuti sul NUC. Due simulazioni con il vero modello locale riuscite
+per aggiunta e variazione quantità, senza invii WhatsApp di prova.
+La prova backend riproduce quattro righe da 600, mantiene quattro avvisi distinti
+e verifica che i documenti di produzione restino identici.

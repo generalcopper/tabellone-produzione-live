@@ -258,3 +258,39 @@ test('BRT is inactive until explicitly configured and rejects stale events', asy
   offset = brtProtocol.TTL + 60001;
   await assert.rejects(service.brt(event), e => e.status === 400);
 });
+
+test('liquid dispatch retains the specific added product and aggregate without changing production or creating messages', async () => {
+  const w = require('./vendor/write-queue');
+  const { renderWhatsApp } = require('./vendor/whatsapp-template');
+  users.get('worker').displayName = 'Marco Rossi';
+  const rows = [
+    { id: 'liquid-a', product: 'Olio di Neem 1 L', code: 'NEEM-1', qty: 600, unit: 'pz', source: 'manual_finished_product' },
+    { id: 'liquid-b', product: 'Sapone molle 500 ml', code: 'SOAP-500', qty: 600, unit: 'pz', source: 'manual_finished_product' },
+    { id: 'liquid-c', product: 'Olio di lino 500 ml', code: 'LIN-500', qty: 600, unit: 'pz', source: 'manual_finished_product' },
+    { id: 'liquid-d', product: 'Olio di cocco 500 ml', code: 'COCO-500', qty: 600, unit: 'pz', source: 'manual_finished_product' },
+  ];
+  const batch = db.batch();
+  for (const row of rows) batch.set(db.doc(w.QUEUE + '/' + row.id), row);
+  await batch.commit();
+  const snapshots = await db.collection(w.QUEUE).get();
+  const details = w.details(snapshots.docs.map(doc => ({ id: doc.id, data: doc.data() })));
+  for (const source of snapshots.docs) {
+    const text = renderWhatsApp({ type: 'write', channel: 'WRITE', changeKind: 'added', sourceId: source.id, details });
+    await db.doc(DELIVERIES + '/' + source.id).set({ producer: 2, kind: 'notice', status: 'PENDING', uid: 'worker',
+      phone: '+393331234567', revision: 1, text, channel: 'WRITE', noticeType: 'write', changeKind: 'added',
+      sourceId: source.id, sourcePath: source.ref.path, sourceIncarnation: w.incarnation(source.createTime),
+      sourceQuantity: w.quantitySignature(source.data()), occurredAt: T.now(), expiresAt: T.fromMillis(Date.now() + p.TTL) });
+  }
+  const seen = new Set();
+  for (let i = 0; i < 4; i++) {
+    const job = (await poll()).jobs[0], result = await service.worker({ action: 'begin', ...job });
+    const row = rows.find(row => row.id === job.id); seen.add(row.id);
+    assert.equal(result.conversation.productionChange.title, row.product);
+    assert.equal(result.conversation.productionChange.qty, 600);
+    assert.ok(result.text.includes(row.product)); assert.match(result.text, /600 pezzi/); assert.match(result.text, /2\.400 pezzi/);
+  }
+  assert.equal(seen.size, 4);
+  assert.equal((await poll()).jobs.length, 0);
+  assert.equal((await db.collection('email').get()).size, 0);
+  for (const row of rows) assert.deepEqual((await db.doc(w.QUEUE + '/' + row.id).get()).data(), row);
+});

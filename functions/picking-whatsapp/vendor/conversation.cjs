@@ -3,7 +3,7 @@ const { createHash } = require('node:crypto');
 const os = require('node:os');
 const { wasteTypes, wasteWords } = require('./waste-calendar.cjs');
 
-const VERSION = '2026-12-01-waste-reminders';
+const VERSION = '2026-12-03-liquid-product-notices';
 const LOCAL_AI = 'http://127.0.0.1:11434/api/chat';
 const LOCAL_HEALTH = 'http://127.0.0.1:11435/health';
 const VARIANTS = 64;
@@ -76,6 +76,35 @@ function productionWords(summary) {
     missing: missing ? (missing === 1 ? 'Una quantità è ancora da definire.' : 'Restano ' + number(missing) + ' quantità da definire.') : '',
   };
 }
+// The producer always includes the affected row, even when the queue is
+// shortened. Read only its explicit marker; other rows are never new work.
+function productionChange(lines, expectedKind) {
+  const matches = lines.map(line => /^\d+\. \*([^*\r\n]+)\* — \*([^*\r\n]+)\* · \*(NUOVO|QUANTITÀ AGGIORNATA)\*$/.exec(line)).filter(Boolean);
+  if (matches.length !== 1) return null;
+  const [, title, amount, marker] = matches[0];
+  const kind = marker === 'NUOVO' ? 'added' : 'quantity';
+  if (expectedKind && expectedKind !== kind) return null;
+  if (!title.trim() || title.length > 150 || /https?:\/\/|www\.|[\x00-\x1f<>]/i.test(title)) return null;
+  const number = /^(\d+(?:\.\d{3})*(?:,\d{1,3})?)(?: ([\p{L}][\p{L} ./%-]{0,29}))?$/u.exec(amount);
+  const qty = number ? Number(number[1].replace(/\./g, '').replace(',', '.')) : null;
+  if (qty !== null && (!Number.isFinite(qty) || qty <= 0 || qty > Number.MAX_SAFE_INTEGER)) return null;
+  return { kind, title: title.trim(), qty, unit: number?.[2] || '' };
+}
+function productionChangeWords(change) {
+  if (!change || !['added', 'quantity'].includes(change.kind) || typeof change.title !== 'string' || !change.title.trim()) return null;
+  const title = change.title.replace(/[\r\n<>*\x60•]/g, ' ').trim().slice(0, 150);
+  let amount = 'quantità da definire';
+  if (Number.isFinite(change.qty) && change.qty > 0) {
+    const unit = String(change.unit || '').toLowerCase().replace(/\.$/, '');
+    // Keep the owner's liquid-line kg-as-pieces convention for this row too.
+    const pieces = /^(?:pz|pezzo|pezzi|pc|pcs|nr|n|numero|kg|kgs|kilo|chilogrammo|chilogrammi|kilogrammo|kilogrammi)$/.test(unit);
+    const litres = /^(?:l|lt|litro|litri)$/.test(unit);
+    const label = pieces ? (change.qty === 1 ? 'pezzo' : 'pezzi') :
+      litres ? (change.qty === 1 ? 'litro' : 'litri') : unit;
+    amount = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 3, useGrouping: true }).format(change.qty) + (label ? ' ' + label : '');
+  }
+  return { kind: change.kind, title, amount };
+}
 function noticeContext(delivery, account = {}, settings = {}) {
   if (delivery.kind === 'test') return null;
   const channel = ['FBM', 'FBA', 'WRITE', 'BRT', 'RIFIUTI'].includes(delivery.channel) ? delivery.channel : 'GENERAL';
@@ -89,7 +118,8 @@ function noticeContext(delivery, account = {}, settings = {}) {
     pendingOrders: match ? integer(match[1]) : null,
     ...(channel === 'BRT' ? { printedLabels: integer(delivery.printedLabels) } : {}),
     ...(channel === 'RIFIUTI' ? { wasteTypes: wasteTypes(delivery.wasteTypes) } : {}),
-    ...(channel === 'WRITE' ? { production: productionSummary(overview) } : {}) };
+    ...(channel === 'WRITE' ? { production: productionSummary(overview),
+      productionChange: overview ? productionChange(lines.slice(2), delivery.changeKind) : null } : {}) };
 }
 function selectIndex(seed, length) {
   return createHash('sha256').update(String(seed)).digest().readUInt32BE(0) % length;
@@ -162,6 +192,38 @@ function messageParts(context, now = Date.now(), variant = 0) {
   const n = integer(context.pendingOrders);
   const count = n ? new Intl.NumberFormat('it-IT').format(n) : '';
   const production = productionWords(context.production);
+  const changed = context.channel === 'WRITE' ? productionChangeWords(context.productionChange) : null;
+  if (changed) {
+    const { title, amount } = changed;
+    const introductions = changed.kind === 'added' ? [
+      'appena aggiunto alla linea liquidi automatica: ' + title + ', ' + amount + '.',
+      'c’è una nuova aggiunta sulla linea liquidi automatica: ' + title + ', ' + amount + '.',
+      'è entrato in coda sulla linea liquidi automatica ' + title + ': ' + amount + '.',
+      'ti aggiorno sulla linea liquidi automatica: appena aggiunto ' + title + ', ' + amount + '.',
+      'in coda sulla linea liquidi automatica trovi ora anche ' + title + ': ' + amount + '.',
+      'nuovo prodotto da produrre sulla linea liquidi automatica: ' + title + ', ' + amount + '.',
+      'aggiunto alla coda della linea liquidi automatica ' + title + ': ' + amount + '.',
+      'sulla linea liquidi automatica è appena entrato in coda ' + title + ': ' + amount + '.',
+    ] : [
+      'quantità aggiornata sulla linea liquidi automatica per ' + title + ': ora ' + amount + '.',
+      'ti aggiorno sulla linea liquidi automatica: per ' + title + ' la quantità è ora ' + amount + '.',
+      'per ' + title + ', sulla linea liquidi automatica, la quantità da produrre è stata aggiornata a ' + amount + '.',
+      'c’è un aggiornamento sulla linea liquidi automatica: ' + title + ', ora ' + amount + ' da produrre.',
+      'aggiornata la quantità di ' + title + ' sulla linea liquidi automatica: ora ' + amount + '.',
+      'sulla linea liquidi automatica è cambiata la quantità di ' + title + ': ora ' + amount + '.',
+      'per ' + title + ' è stata aggiornata la coda della linea liquidi automatica: ora ' + amount + '.',
+      'aggiornamento quantità sulla linea liquidi automatica: ' + title + ', ora ' + amount + '.',
+    ];
+    const totals = production ? [
+      'In tutto ci sono ' + production.products + ' da produrre' + production.total + '.',
+      'Il riepilogo della linea è di ' + production.products + production.total + '.',
+      'La coda ora comprende ' + production.products + production.total + '.',
+      'Complessivamente restano ' + production.products + ' da produrre' + production.total + '.',
+    ] : ['Il totale della linea non è verificato.'];
+    const facts = [greeting, introductions[variant % 8], totals[Math.floor(variant / 8) % totals.length],
+      ...(production?.missing ? [production.missing] : [])];
+    return { text: [...facts, ...(Math.floor(variant / 32) % 2 ? ['Buon lavoro!'] : [])].join(' '), facts };
+  }
   const work = {
     FBM: n === 1 ? [
       'c’è un ordine FBM in sospeso da preparare.', 'abbiamo ancora un ordine FBM da preparare.',
@@ -243,7 +305,7 @@ function createComposer({ fetchImpl = fetch, clock = Date.now, freeMemory = os.f
           // Use the installed model with its existing CPU/thread limits. A tiny
           // constrained choice prevents this small model from inventing any fact.
           // No employee name, telephone, product, order number or quantity is sent.
-          const styles = choices.map((choice, id) => ({ id, testo: messageParts({ ...context, name: 'Nome', pendingOrders: null, printedLabels: context.channel === 'BRT' ? 2 : undefined, production: undefined, operations: context.operations ? { ...context.operations, issues: (context.operations.issues || []).map(issue => ({ code: issue.code, product: 'un prodotto' })) } : undefined }, clock(), choice).text.replace(/\d+/g, 'ORARIO') }));
+          const styles = choices.map((choice, id) => ({ id, testo: messageParts({ ...context, name: 'Nome', pendingOrders: null, printedLabels: context.channel === 'BRT' ? 2 : undefined, production: context.productionChange ? { productCount: 2, totals: [{ qty: 100, unit: 'pz' }], undefinedQuantity: 0 } : undefined, productionChange: context.productionChange ? { kind: context.productionChange.kind, title: 'Nome prodotto', qty: 10, unit: 'pz' } : undefined, operations: context.operations ? { ...context.operations, issues: (context.operations.issues || []).map(issue => ({ code: issue.code, product: 'un prodotto' })) } : undefined }, clock(), choice).text.replace(/\d+/g, 'ORARIO') }));
           const response = await fetchImpl(LOCAL_AI, { method: 'POST', headers: { 'Content-Type': 'application/json' },
             signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify({
               model: 'qwen3:4b', stream: false, think: false, keep_alive: -1,
