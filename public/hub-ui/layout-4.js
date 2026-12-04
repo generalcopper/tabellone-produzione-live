@@ -120,7 +120,7 @@
       s.type = "module";
       // cache-bust
       // cache-bust
-      s.src = "./hub_app.js?v=20261204_ui_r1";
+      s.src = "./hub_app.js?v=20261204_guard1";
       s.onload = function(){
         try{ setupInventoryModalOverrides(); }catch(e){}
         try{ scheduleHomeRevenueRefresh(); }catch(e){}

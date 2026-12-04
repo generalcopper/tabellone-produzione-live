@@ -44,6 +44,71 @@
     unsub: { completed:null, finished:null, cache:null, fpcats:null }
   };
 
+
+  // Server ownership is checked again for each action; an error never falls back to local stock writes.
+  async function automationConfig(){
+    const H = S.hub || getHub();
+    if (!H?.fb?.user || !H?.fb?.db || !H?.FS?.getDoc) throw new Error("Accedi e attendi il caricamento dei dati.");
+    const snap = await H.FS.getDoc(H.FS.doc(H.fb.db, "orgs", H.ORG_ID, "hubDdtAutomation", "main"));
+    const config = snap.exists() ? snap.data() : {};
+    S.automation = config;
+    if (config.workerOwnsDdt) {
+      S.autoMode = !!config.autoEnabled;
+      clearTimeout(S.autoModeTimer); S.autoModeTimer = null;
+      S.lastFetchedAt = config.source?.exportedAt || S.lastFetchedAt;
+      __syncAutoModeUi();
+    }
+    return config;
+  }
+  async function automationCommand(action, fields = {}){
+    const H = S.hub || getHub(), controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 70000);
+    try {
+      const token = await H.fb.user.getIdToken();
+      const response = await fetch("https://hub-ddt-automation-537555699968.europe-west8.run.app/command", {
+        method: "POST", cache: "no-store", credentials: "omit", signal: controller.signal,
+        headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...fields })
+      });
+      const result = await response.json().catch(() => ({ error: response.status === 403 ? "Questa operazione richiede un amministratore." : "Servizio DDT non disponibile. Nessun nuovo tentativo automatico." }));
+      if (!response.ok || result.ok === false) throw new Error(result.error || result.reason || "Scarico non eseguito: verifica necessaria.");
+      return result;
+    } catch (error) {
+      if (error.name === "AbortError") throw new Error("Esito non ancora confermato. Aggiorna i DDT prima di riprovare.");
+      throw error;
+    } finally { clearTimeout(timer); }
+  }
+  function subscribeAutomation(){
+    const H = S.hub || getHub();
+    if (!H?.FS || S.unsub.automation) return;
+    const { doc, collection, onSnapshot } = H.FS;
+    S.unsub.automation = onSnapshot(doc(H.fb.db,"orgs",H.ORG_ID,"hubDdtAutomation","main"), snap => {
+      S.automation = snap.exists() ? snap.data() : {};
+      S.automationError = "";
+      if (S.automation.workerOwnsDdt) {
+        S.autoMode = !!S.automation.autoEnabled;
+        clearTimeout(S.autoModeTimer); S.autoModeTimer = null;
+        S.lastFetchedAt = S.automation.source?.exportedAt || S.lastFetchedAt;
+      }
+      render();
+    }, () => { S.automationError = "Stato automatismo non disponibile"; render(); });
+    S.unsub.automationStates = onSnapshot(collection(H.fb.db,"orgs",H.ORG_ID,"hubDdtState"), snap => {
+      S.automationStates = new Map(snap.docs.map(d => [d.data().key,d.data()])); render();
+    }, () => { S.automationError = "Avvisi scarico non disponibili"; render(); });
+  }
+  function automationNotice(){
+    const cfg = S.automation || {};
+    if (!cfg.workerOwnsDdt) return S.automationError || "";
+    const sourceTime = Date.parse(cfg.source?.exportedAt);
+    const checkedTime = cfg.lastCheckedAt?.toMillis?.() || 0;
+    if (cfg.lastError) return "Scarico sospeso: " + cfg.lastError;
+    if (!Number.isFinite(sourceTime) || Date.now()-sourceTime>90*60*1000) return "Scarico sospeso: lettura Danea non recente. Storico conservato.";
+    if (!checkedTime || Date.now()-checkedTime>15*60*1000) return "Automatismo da verificare: ultimo controllo non recente. Storico conservato.";
+    if (S.automationError) return S.automationError;
+    const issues = [...(S.automationStates?.values() || [])].filter(x => ["blocked","review","reopened"].includes(x.status)).length;
+    return (cfg.autoEnabled ? "Scarico automatico attivo anche a Hub chiuso." : "Scarico automatico sospeso. Completamento manuale disponibile.") + (issues ? ` ${issues} DDT da verificare: consulta lo stato dei documenti.` : "");
+  }
+
   function $(id){ return document.getElementById(id); }
 
   function esc(s){
@@ -109,7 +174,15 @@
     try{ ctl.classList.toggle("is-running", !!running); }catch(_){ }
   }
 
-  function setAutoMode(on){
+  async function setAutoMode(on){
+    try {
+      const cfg = await automationConfig();
+      if (cfg.workerOwnsDdt) {
+        await automationCommand("mode", { enabled: !!on });
+        await automationConfig(); render(); return;
+      }
+    } catch (error) { __syncAutoModeUi(); window.HubInv?.showToast?.(String(error.message || error), "err"); return; }
+
     S.autoMode = !!on;
     __writeAutoModeToLS(S.autoMode);
     __syncAutoModeUi();
@@ -148,6 +221,9 @@
   }
 
   async function autoModeTick(){
+    try { if ((await automationConfig()).workerOwnsDdt) { render(); return; } }
+    catch (_) { return; }
+
     if (!S.autoMode) { __syncAutoModeUi(); return; }
     if (S.busy) { scheduleAutoModeTick(1500); return; }
     if (!S.cacheReady) { scheduleAutoModeTick(1500); return; }
@@ -944,6 +1020,8 @@
   }
 
   function isCompletedOutOfSync(doneRec){
+    if (S.automationStates?.get(String(doneRec?.key || ""))?.status === "review") return true;
+
     try{
       const k = String(doneRec?.key || doneRec?._id || "").trim();
       if (!k) return false;
@@ -979,734 +1057,19 @@
     }, delayMs);
   }
 
-  function queueResyncOutOfSync(reason){
-    try{
-      if (!S.cacheReady) return;
-      cacheCompletedMap();
-      const now = Date.now();
-
-      for (const c of (S.completed || [])){
-        const k = String(c?.key || c?._id || "").trim();
-        if (!k) continue;
-
-        const cacheRec = (S.cacheMap instanceof Map) ? (S.cacheMap.get(k) || null) : null;
-        if (!cacheRec) continue;
-
-        const hDone = ddtXmlHashOf(c);
-        const hCache = ddtXmlHashOf(cacheRec);
-        if (!hDone || !hCache || hDone === hCache) continue;
-
-        // evita spam se fallito recentemente sullo stesso hash
-        const fail = (S.resyncFail && typeof S.resyncFail.get === "function") ? (S.resyncFail.get(k) || null) : null;
-        if (fail && fail.hash === hCache && (now - (fail.at || 0)) < 10*60*1000) continue;
-
-        if (S.resyncInFlight && S.resyncInFlight.has(k)) continue;
-        const queued = (S.resyncQueue && typeof S.resyncQueue.get === "function") ? (S.resyncQueue.get(k) || null) : null;
-        if (queued && queued.hash === hCache) continue;
-
-        if (S.resyncQueue && typeof S.resyncQueue.set === "function"){
-          S.resyncQueue.set(k, { key: k, hash: hCache, reason: String(reason||"") || "auto", queuedAt: now });
-        }
-      }
-
-      if (S.resyncQueue && S.resyncQueue.size){
-        __scheduleResyncQueue(900);
-      }
-    }catch(_){ }
+  function queueResyncOutOfSync(){
+    S.resyncQueue.clear();
+    clearTimeout(S.resyncTimer); S.resyncTimer = null;
   }
-
-  async function runResyncQueue(){
-    try{
-      if (!S.resyncQueue || !S.resyncQueue.size) return;
-      if (S.busy) { __scheduleResyncQueue(1500); return; }
-
-      const H = S.hub || getHub();
-      if (!H || !H.fb || !H.fb.db || !H.FS){
-        __scheduleResyncQueue(2000);
-        return;
-      }
-
-      if (!H.fb.user){
-        __toastDedup("danea_resync_login", "DDT aggiornato alla fonte: accedi per riallineare lo scarico", "warn", 60000);
-        __scheduleResyncQueue(8000);
-        return;
-      }
-
-      const it = S.resyncQueue.entries().next().value;
-      if (!it) return;
-      const key = it[0];
-      const info = it[1] || {};
-      S.resyncQueue.delete(key);
-
-      const ok = await resyncCompletedByKey(key, { silent: true, expectedHash: info.hash, reason: info.reason || "auto" });
-      if (!ok){
-        try{
-          if (S.resyncFail && typeof S.resyncFail.set === "function"){
-            S.resyncFail.set(String(key), { hash: String(info.hash || ""), at: Date.now(), msg: "failed" });
-          }
-        }catch(_){ }
-      }
-
-      if (S.resyncQueue.size){
-        __scheduleResyncQueue(700);
-      }
-    }catch(e){
-      try{ console.warn("runResyncQueue failed", e); }catch(_){ }
-      __scheduleResyncQueue(3000);
-    }
-  }
+  async function runResyncQueue(){ queueResyncOutOfSync(); }
 
   async function resyncCompletedByKey(key, opts){
-    opts = (opts && typeof opts === "object") ? opts : {};
-    const k = String(key || "").trim();
-    if (!k) return false;
-
-    // evita doppie esecuzioni
-    if (S.resyncInFlight && S.resyncInFlight.has(k)) return false;
-    if (S.busy) return false;
-
-    const H = S.hub || getHub();
-    if (!H || !H.fb || !H.fb.db || !H.FS) return false;
-
-    cacheCompletedMap();
-    const doneRec = (S.completedMap && typeof S.completedMap.get === "function") ? (S.completedMap.get(k) || null) : null;
-    const cacheRec = (S.cacheMap instanceof Map) ? (S.cacheMap.get(k) || null) : null;
-    if (!doneRec || !cacheRec) return false;
-
-    const hDone = ddtXmlHashOf(doneRec);
-    const hCache = ddtXmlHashOf(cacheRec);
-
-    const expected = String(opts.expectedHash || "").trim();
-    if (expected && hCache && expected !== hCache){
-      // è arrivata una nuova versione mentre era in coda
-      try{
-        if (S.resyncQueue && typeof S.resyncQueue.set === "function"){
-          S.resyncQueue.set(k, { key: k, hash: hCache, reason: "newer", queuedAt: Date.now() });
-        }
-      }catch(_){ }
-      __scheduleResyncQueue(900);
-      return false;
+    queueResyncOutOfSync();
+    if (!opts?.silent) {
+      const reason = S.automationStates?.get(String(key))?.reason || "Documento modificato alla fonte. Lo scarico precedente è conservato: verifica le differenze prima di riaprire il documento.";
+      alert(reason);
     }
-
-    if (hDone && hCache && hDone === hCache && !opts.force) return true;
-
-    const silent = !!opts.silent;
-    if (!silent){
-      const ok = confirm(`Il DDT ${doneRec.number || "—"} del ${fmtDateIT(doneRec.date || "")} è cambiato alla fonte.
-
-Riallineare lo scarico aggiornando i movimenti?`);
-      if (!ok) return false;
-    }
-
-    if (!H.fb.user){
-      __toastDedup(`danea_resync_login_${k}`, "Accedi con Google per riallineare lo scarico", "warn", 60000);
-      return false;
-    }
-
-    const actor = (H.fb.user && (H.fb.user.email || H.fb.user.uid)) || "auto";
-
-    // Se manca la configurazione prodotti finiti, non possiamo ricalcolare
-    try{
-      if (!(S.fpByCode instanceof Map) || S.fpByCode.size === 0){
-        __toastDedup(`danea_resync_fp_${k}`, "Riallineamento DDT: prodotti finiti non caricati", "warn", 120000);
-        return false;
-      }
-    }catch(_){ }
-
-    S.resyncInFlight && S.resyncInFlight.add(k);
-    S.busy = true;
-
-    let success = false;
-    try{
-      const { addDoc, setDoc, doc, collection, serverTimestamp, getDocs, query, orderBy, deleteDoc, getDoc } = H.FS;
-
-      const newXmlHash = hCache || String(cacheRec.xmlHash || "") || "";
-      const doneId = encodeURIComponent(String(k));
-      const doneRef = doc(H.fb.db, "orgs", H.ORG_ID, "daneaDdtCompleted", doneId);
-
-      // Se il DDT era stato completato SENZA scarico: aggiorno solo i dati (nessun movimento)
-      if (!doneRec.autoDischarge){
-        await setDoc(doneRef, {
-          key: String(cacheRec.key || k).trim(),
-          number: String(cacheRec.number || doneRec.number || "").trim(),
-          date: String(cacheRec.date || doneRec.date || "").trim(),
-          customer: String(cacheRec.customer || doneRec.customer || "").trim(),
-          warehouse: String(cacheRec.warehouse || doneRec.warehouse || "").trim(),
-          rows: (cacheRec.rows || []).map(x => ({
-            idx: (x && x.idx != null) ? x.idx : null,
-            code: x.code || "",
-            desc: x.desc || "",
-            qty: x.qty ?? null,
-            qtyRaw: x.qtyRaw || "",
-            uom: x.uom || "",
-            unitNet: (x && x.unitNet != null) ? x.unitNet : null,
-            unitGross: (x && x.unitGross != null) ? x.unitGross : null,
-            vatPerc: (x && x.vatPerc != null) ? x.vatPerc : null,
-            net: (x && x.net != null) ? x.net : null,
-            vat: (x && x.vat != null) ? x.vat : null,
-            gross: (x && x.gross != null) ? x.gross : null
-          })),
-          netTotal: (cacheRec && cacheRec.netTotal != null) ? cacheRec.netTotal : null,
-          vatTotal: (cacheRec && cacheRec.vatTotal != null) ? cacheRec.vatTotal : null,
-          grossTotal: (cacheRec && cacheRec.grossTotal != null) ? cacheRec.grossTotal : null,
-          currency: String(cacheRec.currency || "EUR"),
-          xmlHash: newXmlHash,
-          updatedAt: serverTimestamp(),
-          updatedBy: actor,
-          autoDischarge: false
-        }, { merge: true });
-
-        __toastDedup(`danea_resync_ok_${k}_${newXmlHash}`, `DDT ${cacheRec.number || doneRec.number || ""}: aggiornato`, "ok", 30000);
-        success = true;
-        return true;
-      }
-
-      // ===== riallineamento con scarico =====
-      const oldIds = Array.isArray(doneRec.movementIds) ? doneRec.movementIds : [];
-      const oldFpIds = Array.isArray(doneRec.finishedMovementIds) ? doneRec.finishedMovementIds : [];
-      const oldIdSet = new Set(oldIds.map(x => String(x || "").trim()).filter(Boolean));
-      const oldFpIdSet = new Set(oldFpIds.map(x => String(x || "").trim()).filter(Boolean));
-
-      // carica movimenti PF (serve per calcolare la giacenza PF)
-      let fpMovs = (H.state && Array.isArray(H.state.finishedMovements)) ? H.state.finishedMovements : [];
-      if (!fpMovs.length){
-        try{
-          const col = collection(H.fb.db, "orgs", H.ORG_ID, "finishedInventoryMovements");
-          const q = query(col, orderBy("createdAt"));
-          const snap = await getDocs(q);
-          fpMovs = snap.docs.map(d => {
-            const data = d.data() || {};
-            return { id: d.id, type: data.type || "IN", code: data.code || "", qty: data.qty };
-          });
-          if (H.state) H.state.finishedMovements = fpMovs;
-        }catch(e){ try{ console.warn("fetch finishedInventoryMovements failed", e); }catch(_){ } }
-      }
-
-      const availFp = new Map();
-      for (const mv of (fpMovs || [])){
-        const id = String(mv && mv.id || "").trim();
-        if (id && oldFpIdSet.has(id)) continue; // escludi vecchi movimenti del DDT
-        const code = String(mv && mv.code || "").trim();
-        if (!code) continue;
-        const low = code.toLowerCase();
-        const q = (mv && mv.qty != null && Number.isFinite(Number(mv.qty))) ? Math.round(Number(mv.qty)) : 0;
-        if (!q) continue;
-        const delta = (String(mv.type || "").toUpperCase() === "OUT") ? -q : q;
-        availFp.set(low, (availFp.get(low) || 0) + delta);
-      }
-
-      const ddt = cacheRec; // alias
-      const isAgenti = isAgentWarehouseDdt(ddt);
-
-      // 1) calcola fabbisogni
-      const req = new Map();
-      const reqFp = new Map();
-
-      if (isAgenti){
-        // Somma per codice (gestisce piu' righe con lo stesso PF)
-        for (const r of (ddt.rows || [])){
-          const code = String(r.code || "").trim();
-          if (!code) continue;
-
-          const qtyLine = (r.qty != null && Number.isFinite(Number(r.qty))) ? Number(r.qty) : parseFraction(r.qtyRaw);
-          const qLine = (qtyLine != null && Number.isFinite(qtyLine)) ? qtyLine : 0;
-          if (qLine <= 0) continue;
-
-          const fp = getFpForRow(r);
-          if (!fp) {
-            __toastDedup(`danea_resync_missingfp_${k}_${code}`, `Riallineamento: manca prodotto finito ${code}`, "warn", 60000);
-            return false;
-          }
-
-          const qInt = Math.round(qLine);
-          if (qInt <= 0) continue;
-
-          const low = code.toLowerCase();
-          const name = String(fp.name || fp.nome || r.desc || code).trim() || code;
-          const uom = String(fp.uom || r.uom || "pz").trim() || "pz";
-          const cur = reqFp.get(low) || { code, name, uom, qtyInt: 0 };
-          cur.qtyInt += qInt;
-          if (!cur.name) cur.name = name;
-          if (!cur.uom) cur.uom = uom;
-          reqFp.set(low, cur);
-        }
-
-        // Validazione giacenza PF (non si puo' andare in negativo su Magazzino agenti)
-        for (const it of Array.from(reqFp.values())){
-          const low = String(it.code || "").trim().toLowerCase();
-          const need = Math.max(0, Math.round(Number(it.qtyInt) || 0));
-          const have = Math.max(0, Math.round(Number(availFp.get(low) || 0)));
-          if (need > have){
-            __toastDedup(`danea_resync_stockfp_${k}_${low}`, `Riallineamento: giacenza PF insufficiente per ${it.code}`, "err", 60000);
-            return false;
-          }
-        }
-      } else {
-        // Altri magazzini: SOLO componenti (imballaggi + materie prime). NON scarica PF.
-        for (const r of (ddt.rows || [])){
-          const code = String(r.code || "").trim();
-          if (!code) continue;
-
-          const qtyLine = (r.qty != null && Number.isFinite(Number(r.qty))) ? Number(r.qty) : parseFraction(r.qtyRaw);
-          const qLine = (qtyLine != null && Number.isFinite(qtyLine)) ? qtyLine : 0;
-          if (qLine <= 0) continue;
-
-          const fp = getFpForRow(r);
-          if (!fp) {
-            __toastDedup(`danea_resync_missingfp_${k}_${code}`, `Riallineamento: manca prodotto finito ${code}`, "warn", 60000);
-            return false;
-          }
-
-          const qInt = Math.round(qLine);
-          if (qInt <= 0) continue;
-
-          const comps = getFpComponents(fp);
-          if (!comps || !comps.length){
-            __toastDedup(`danea_resync_bom_${k}_${code}`, `Riallineamento: distinta base mancante per ${code}`, "err", 60000);
-            return false;
-          }
-
-          for (const c of comps){
-            const cCode = String(c.code || "").trim();
-            if (!cCode) continue;
-            if (!__ddtIsAllowedComponentCode(cCode)) continue;
-
-            const per = compQtyPerUnit(c);
-            if (per == null || !Number.isFinite(per) || per <= 0) continue;
-
-            const add = per * qInt;
-            const clow = cCode.toLowerCase();
-            let name0 = String(c.name || c.articolo || cCode).trim();
-            try{
-              if (typeof getDisplayNameForCode === "function"){
-                const dn = getDisplayNameForCode(cCode, name0 || cCode);
-                if (dn) name0 = dn;
-              }
-            }catch(_){}
-            const cur = req.get(clow) || { code: cCode, name: name0, uom: String(c.uom || "").trim(), qty: 0 };
-            cur.qty += add;
-            if (!cur.name) cur.name = cCode;
-            if (!cur.uom) cur.uom = String(c.uom || "").trim();
-            req.set(clow, cur);
-          }
-        }
-      }
-
-      if (!req.size && !reqFp.size){
-        __toastDedup(`danea_resync_nomov_${k}_${newXmlHash}`, "Riallineamento: nessun movimento calcolabile", "warn", 60000);
-        return false;
-      }
-
-      // 2) Carica inventario componenti
-      let movs = (H.state && Array.isArray(H.state.movements)) ? H.state.movements : [];
-      if (!movs.length){
-        try{
-          const col = collection(H.fb.db, "orgs", H.ORG_ID, "inventoryMovements");
-          const q = query(col, orderBy("createdAt"));
-          const snap = await getDocs(q);
-          movs = snap.docs.map(d => {
-            const data = d.data() || {};
-            return {
-              id: d.id,
-              type: data.type || "IN",
-              code: data.code || "",
-              qty: data.qty,
-              warehouse: data.warehouse || "",
-              customer: data.customer || "",
-              daneaDdtKey: String(data.daneaDdtKey || data.daneaDdtkey || "").trim()
-            };
-          });
-          if (H.state) H.state.movements = movs;
-        }catch(e){ try{ console.warn("fetch inventoryMovements failed", e); }catch(_){ } }
-      }
-
-      const _normWh = (w) => {
-        try{ if (H && typeof H.normalizeWarehouse === "function") return H.normalizeWarehouse(w); }catch(_){ }
-        const ss = String(w || "").trim().toLowerCase();
-        if (ss.includes("prisma")) return "prisma";
-        if (ss.includes("conca") || ss.includes("concamarise")) return "concamarise";
-        return "cerea";
-      };
-      const _safeInt = (v) => {
-        const n = parseInt(String(v||"").replace(/[^0-9\-]/g,""), 10);
-        return Number.isFinite(n) ? n : 0;
-      };
-
-      const avail = { cerea: new Map(), concamarise: new Map(), prisma: new Map() };
-      const availCust = { cerea: new Map(), concamarise: new Map(), prisma: new Map() };
-      const anyCustomerByCode = new Map();
-      const _whKeys = ["cerea", "concamarise", "prisma"];
-      const _whMap = (box, wh) => box[(wh === "prisma" || wh === "concamarise" || wh === "cerea") ? wh : "cerea"] || box.cerea;
-
-      for (const mv of (movs || [])){
-        const id = String(mv && mv.id || "").trim();
-        if (id && oldIdSet.has(id)) continue;
-
-        const mvKey = String(mv && (mv.daneaDdtKey || mv.daneaDdtkey) || "").trim();
-        if (mvKey && mvKey === k) continue;
-
-        const code = String(mv && mv.code || "").trim();
-        if (!code) continue;
-        const low = code.toLowerCase();
-        const w = _normWh(mv.warehouse || mv.site || mv.magazzino || mv.location || "");
-        const q = _safeInt(mv.qty);
-        if (!q) continue;
-        const delta = (String(mv.type || "").toUpperCase() === "OUT") ? -q : q;
-        const m = _whMap(avail, w);
-        m.set(low, (m.get(low) || 0) + delta);
-
-        const custRaw = String((mv && (mv.customer || mv.supplierName || mv.supplier)) || "").trim();
-        if (custRaw) anyCustomerByCode.set(low, custRaw);
-        const mCust = _whMap(availCust, w);
-        let byCust = mCust.get(low);
-        if (!byCust){ byCust = new Map(); mCust.set(low, byCust); }
-        const ck = custRaw.toLowerCase();
-        const rec = byCust.get(ck) || { customer: custRaw, qty: 0 };
-        rec.qty = _safeInt(rec.qty) + delta;
-        if (!rec.customer && custRaw) rec.customer = custRaw;
-        byCust.set(ck, rec);
-      }
-
-      const needList = Array.from(req.values()).map(it => {
-        const qtyInt = Math.round(Number(it.qty) || 0);
-        return Object.assign({}, it, { qtyInt });
-      }).filter(x => x.qtyInt);
-
-      // Validazione scorte componenti
-      for (const it of needList){
-        const low = String(it.code || "").trim().toLowerCase();
-        const aC = Math.max(0, _safeInt(avail.cerea.get(low)));
-        const aK = Math.max(0, _safeInt(avail.concamarise.get(low)));
-        const aP = Math.max(0, _safeInt(avail.prisma.get(low)));
-        const tot = aC + aK + aP;
-        if (tot < it.qtyInt){
-          __toastDedup(`danea_resync_stock_${k}_${low}`, `Riallineamento: scorta insufficiente per ${it.code}`, "err", 60000);
-          return false;
-        }
-      }
-
-      // 3) costruisci payload movimenti (senza scrivere ancora)
-      const compPayloads = [];
-      const allocations = [];
-      const noteBaseComp = `Scarico componenti per DDT ${ddt.number} del ${fmtDateIT(ddt.date)} (DaneaXML)`;
-
-      for (const it of needList){
-        const low = String(it.code || "").trim().toLowerCase();
-        let need = it.qtyInt;
-
-        const availableByWh = {};
-        _whKeys.forEach(wh => {
-          availableByWh[wh] = Math.max(0, _safeInt(_whMap(avail, wh).get(low)));
-        });
-
-        const order = _whKeys.slice().sort((a,b) => ((availableByWh[b] || 0) - (availableByWh[a] || 0)) || a.localeCompare(b));
-        const taken = { cerea: 0, concamarise: 0, prisma: 0 };
-
-        const takeFrom = (wh) => {
-          if (need <= 0) return 0;
-          const cur = Math.max(0, _safeInt(availableByWh[wh]));
-          const take = Math.min(need, cur);
-          if (take <= 0) return 0;
-          need -= take;
-          availableByWh[wh] = cur - take;
-          taken[wh] = (taken[wh] || 0) + take;
-          return take;
-        };
-
-        for (const wh of order){
-          if (need <= 0) break;
-          takeFrom(wh);
-        }
-
-        _whKeys.forEach(wh => {
-          _whMap(avail, wh).set(low, availableByWh[wh] || 0);
-        });
-
-        allocations.push({ code: it.code, name: it.name || it.code, uom: String(it.uom||"").trim(), qty: it.qtyInt, byWarehouse: { cerea: taken.cerea || 0, concamarise: taken.concamarise || 0, prisma: taken.prisma || 0 } });
-
-        const pickCustomerForWarehouse = (wh) => {
-          try{
-            const mm = _whMap(availCust, wh);
-            const byCust = mm.get(low);
-            if (byCust && byCust.size){
-              let bestKey = null;
-              let bestQty = 0;
-              let bestName = "";
-              for (const [ck, rec] of byCust.entries()){
-                const q0 = _safeInt(rec && rec.qty);
-                if (q0 > bestQty){
-                  bestQty = q0;
-                  bestKey = ck;
-                  bestName = String(rec && rec.customer || "").trim();
-                }
-              }
-              if (bestKey != null && bestQty > 0) return { ck: bestKey, customer: bestName };
-            }
-          }catch(_){ }
-          const fb = String(anyCustomerByCode.get(low) || "").trim();
-          return { ck: fb.toLowerCase(), customer: fb };
-        };
-
-        const decAvailCust = (wh, sel, qtyOut) => {
-          if (!sel || !qtyOut) return;
-          const mm = _whMap(availCust, wh);
-          let byCust = mm.get(low);
-          if (!byCust){ byCust = new Map(); mm.set(low, byCust); }
-          const ck = (sel.ck != null) ? String(sel.ck) : String(sel.customer || "").trim().toLowerCase();
-          const rec0 = byCust.get(ck) || { customer: sel.customer || "", qty: 0 };
-          rec0.qty = _safeInt(rec0.qty) - _safeInt(qtyOut);
-          if (!rec0.customer && sel.customer) rec0.customer = sel.customer;
-          byCust.set(ck, rec0);
-        };
-
-        const customerByWarehouse = {};
-        _whKeys.forEach(wh => {
-          const qtyTaken = taken[wh] || 0;
-          if (!qtyTaken) return;
-          const sel = pickCustomerForWarehouse(wh);
-          customerByWarehouse[wh] = sel;
-          decAvailCust(wh, sel, qtyTaken);
-        });
-
-        const makePayload = (warehouse, qtyInt, customerName) => ({
-          type: "OUT",
-          customer: String(customerName || "").trim(),
-          code: it.code,
-          item: it.name || it.code,
-          uom: String(it.uom || "").trim(),
-          qtyRaw: `${it.qty} ${String(it.uom||"").trim()}`.trim(),
-          qty: qtyInt,
-          date: String(ddt.date || "").trim(),
-          note: noteBaseComp,
-          source: "DaneaXML",
-          rawText: "",
-          warehouse: warehouse,
-          docType: "DDT",
-          docNum: String(ddt.number || "").trim(),
-          docDateRaw: String(ddt.date || "").trim(),
-          daneaDdtKey: String(ddt.key || "").trim(),
-          createdAt: serverTimestamp(),
-          createdBy: actor
-        });
-
-        _whKeys.forEach(wh => {
-          const qtyTaken = taken[wh] || 0;
-          if (qtyTaken <= 0) return;
-          const sel = customerByWarehouse[wh] || { customer: "" };
-          compPayloads.push({ payload: makePayload(wh, qtyTaken, (sel && sel.customer) || "") });
-        });
-      }
-
-      const fpPayloads = [];
-      const finishedAllocations = [];
-      const noteBaseFp = `Scarico prodotti finiti per DDT ${ddt.number} del ${fmtDateIT(ddt.date)} (DaneaXML)`;
-      for (const it of Array.from(reqFp.values())){
-        if (!it || !it.qtyInt) continue;
-        finishedAllocations.push({ code: it.code, name: it.name || it.code, uom: String(it.uom||"").trim(), qty: it.qtyInt, warehouse: "prodotti_finiti" });
-        fpPayloads.push({
-          payload: {
-            type: "OUT",
-            code: it.code,
-            item: it.name || it.code,
-            uom: String(it.uom || "").trim(),
-            qtyRaw: `${it.qtyInt} ${String(it.uom||"").trim()}`.trim(),
-            qty: it.qtyInt,
-            date: String(ddt.date || "").trim(),
-            note: noteBaseFp,
-            source: "DaneaXML",
-            warehouse: "prodotti_finiti",
-            docType: "DDT",
-            docNum: String(ddt.number || "").trim(),
-            docDateRaw: String(ddt.date || "").trim(),
-            daneaDdtKey: String(ddt.key || "").trim(),
-            createdAt: serverTimestamp(),
-            createdBy: actor
-          }
-        });
-      }
-
-      // 4) applica sostituzione movimenti: delete vecchi + create nuovi + update completato
-      const hasBatch = (typeof H.FS.writeBatch === "function");
-      const movementIds = [];
-      const finishedMovementIds = [];
-
-      if (hasBatch){
-        const batch = H.FS.writeBatch(H.fb.db);
-
-        // delete vecchi
-        for (const id of oldIdSet){
-          batch.delete(doc(H.fb.db, "orgs", H.ORG_ID, "inventoryMovements", id));
-        }
-        for (const id of oldFpIdSet){
-          batch.delete(doc(H.fb.db, "orgs", H.ORG_ID, "finishedInventoryMovements", id));
-        }
-
-        // create nuovi (auto-id)
-        const movCol = collection(H.fb.db, "orgs", H.ORG_ID, "inventoryMovements");
-        const fpCol = collection(H.fb.db, "orgs", H.ORG_ID, "finishedInventoryMovements");
-
-        for (const it of compPayloads){
-          const ref = doc(movCol);
-          batch.set(ref, it.payload);
-          movementIds.push(ref.id);
-        }
-        for (const it of fpPayloads){
-          const ref = doc(fpCol);
-          batch.set(ref, it.payload);
-          finishedMovementIds.push(ref.id);
-        }
-
-        // update completato
-        const nextRev = (Number(doneRec.resyncRev || 0) + 1);
-        batch.set(doneRef, {
-          key: String(ddt.key || k).trim(),
-          number: String(ddt.number || "").trim(),
-          date: String(ddt.date || "").trim(),
-          customer: String(ddt.customer || "").trim(),
-          rows: (ddt.rows || []).map(x => ({
-            idx: (x && x.idx != null) ? x.idx : null,
-            code: x.code || "",
-            desc: x.desc || "",
-            qty: x.qty ?? null,
-            qtyRaw: x.qtyRaw || "",
-            uom: x.uom || "",
-            unitNet: (x && x.unitNet != null) ? x.unitNet : null,
-            unitGross: (x && x.unitGross != null) ? x.unitGross : null,
-            vatPerc: (x && x.vatPerc != null) ? x.vatPerc : null,
-            net: (x && x.net != null) ? x.net : null,
-            vat: (x && x.vat != null) ? x.vat : null,
-            gross: (x && x.gross != null) ? x.gross : null
-          })),
-          netTotal: (ddt && ddt.netTotal != null) ? ddt.netTotal : null,
-          vatTotal: (ddt && ddt.vatTotal != null) ? ddt.vatTotal : null,
-          grossTotal: (ddt && ddt.grossTotal != null) ? ddt.grossTotal : null,
-          currency: String(ddt.currency || "EUR"),
-          warehouse: String(ddt.warehouse || "").trim(),
-          allocations: allocations,
-          finishedAllocations: finishedAllocations,
-          xmlHash: newXmlHash,
-          movementIds: movementIds,
-          finishedMovementIds: finishedMovementIds,
-          autoDischarge: true,
-          resyncRev: nextRev,
-          updatedAt: serverTimestamp(),
-          updatedBy: actor
-        }, { merge: true });
-
-        await batch.commit();
-      } else {
-        // fallback senza batch: best-effort (con rollback)
-        const createdRefs = [];
-        const oldDocs = [];
-        const oldFpDocs = [];
-
-        // leggo prima (rollback)
-        for (const id of oldIdSet){
-          try{
-            const ref = doc(H.fb.db, "orgs", H.ORG_ID, "inventoryMovements", id);
-            const snap = await getDoc(ref);
-            oldDocs.push({ id, ref, data: (snap && typeof snap.exists === "function" && snap.exists()) ? snap.data() : null });
-          }catch(_){
-            oldDocs.push({ id, ref: doc(H.fb.db, "orgs", H.ORG_ID, "inventoryMovements", id), data: null });
-          }
-        }
-        for (const id of oldFpIdSet){
-          try{
-            const ref = doc(H.fb.db, "orgs", H.ORG_ID, "finishedInventoryMovements", id);
-            const snap = await getDoc(ref);
-            oldFpDocs.push({ id, ref, data: (snap && typeof snap.exists === "function" && snap.exists()) ? snap.data() : null });
-          }catch(_){
-            oldFpDocs.push({ id, ref: doc(H.fb.db, "orgs", H.ORG_ID, "finishedInventoryMovements", id), data: null });
-          }
-        }
-
-        const movCol = collection(H.fb.db, "orgs", H.ORG_ID, "inventoryMovements");
-        const fpCol = collection(H.fb.db, "orgs", H.ORG_ID, "finishedInventoryMovements");
-
-        try{
-          // delete vecchi
-          for (const id of oldIdSet){ await deleteDoc(doc(H.fb.db, "orgs", H.ORG_ID, "inventoryMovements", id)); }
-          for (const id of oldFpIdSet){ await deleteDoc(doc(H.fb.db, "orgs", H.ORG_ID, "finishedInventoryMovements", id)); }
-
-          // create nuovi
-          for (const it of compPayloads){
-            const ref = await addDoc(movCol, it.payload);
-            if (ref && ref.id){ movementIds.push(ref.id); createdRefs.push({ col: "inventoryMovements", id: ref.id }); }
-          }
-          for (const it of fpPayloads){
-            const ref = await addDoc(fpCol, it.payload);
-            if (ref && ref.id){ finishedMovementIds.push(ref.id); createdRefs.push({ col: "finishedInventoryMovements", id: ref.id }); }
-          }
-
-          const nextRev = (Number(doneRec.resyncRev || 0) + 1);
-          await setDoc(doneRef, {
-            key: String(ddt.key || k).trim(),
-            number: String(ddt.number || "").trim(),
-            date: String(ddt.date || "").trim(),
-            customer: String(ddt.customer || "").trim(),
-            rows: (ddt.rows || []).map(x => ({
-              idx: (x && x.idx != null) ? x.idx : null,
-              code: x.code || "",
-              desc: x.desc || "",
-              qty: x.qty ?? null,
-              qtyRaw: x.qtyRaw || "",
-              uom: x.uom || "",
-              unitNet: (x && x.unitNet != null) ? x.unitNet : null,
-              unitGross: (x && x.unitGross != null) ? x.unitGross : null,
-              vatPerc: (x && x.vatPerc != null) ? x.vatPerc : null,
-              net: (x && x.net != null) ? x.net : null,
-              vat: (x && x.vat != null) ? x.vat : null,
-              gross: (x && x.gross != null) ? x.gross : null
-            })),
-            netTotal: (ddt && ddt.netTotal != null) ? ddt.netTotal : null,
-            vatTotal: (ddt && ddt.vatTotal != null) ? ddt.vatTotal : null,
-            grossTotal: (ddt && ddt.grossTotal != null) ? ddt.grossTotal : null,
-            currency: String(ddt.currency || "EUR"),
-            warehouse: String(ddt.warehouse || "").trim(),
-            allocations: allocations,
-            finishedAllocations: finishedAllocations,
-            xmlHash: newXmlHash,
-            movementIds: movementIds,
-            finishedMovementIds: finishedMovementIds,
-            autoDischarge: true,
-            resyncRev: nextRev,
-            updatedAt: serverTimestamp(),
-            updatedBy: actor
-          }, { merge: true });
-
-        }catch(err){
-          // rollback: cancello i nuovi e ripristino i vecchi
-          try{
-            for (const r of createdRefs){
-              try{ await deleteDoc(doc(H.fb.db, "orgs", H.ORG_ID, r.col, r.id)); }catch(_){ }
-            }
-            for (const x of oldDocs){
-              if (x && x.data) { try{ await setDoc(x.ref, x.data, { merge: false }); }catch(_){ } }
-            }
-            for (const x of oldFpDocs){
-              if (x && x.data) { try{ await setDoc(x.ref, x.data, { merge: false }); }catch(_){ } }
-            }
-          }catch(_){ }
-          throw err;
-        }
-      }
-
-      __toastDedup(`danea_resync_ok_${k}_${newXmlHash}`, `DDT ${ddt.number || ""}: riallineato`, "ok", 30000);
-      try{ render(); }catch(_){ }
-
-      success = true;
-      return true;
-
-    }catch(e){
-      try{ console.warn("resyncCompletedByKey failed", e); }catch(_){ }
-      __toastDedup(`danea_resync_err_${k}`, "Errore riallineamento DDT", "err", 60000);
-      return false;
-    }finally{
-      try{ if (!success && S.resyncFail && typeof S.resyncFail.set === "function"){ S.resyncFail.set(k, { hash: String(hCache || ""), at: Date.now(), msg: "failed" }); } }catch(_){ }
-      try{ S.resyncInFlight && S.resyncInFlight.delete(k); }catch(_){ }
-      S.busy = false;
-      try{ __scheduleResyncQueue(1200); }catch(_){ }
-    }
+    return false;
   }
 
   function setTab(tab){
@@ -1790,6 +1153,16 @@ Riallineare lo scarico aggiornando i movimenti?`);
       }
     }
 
+    let notice = $("daneaAutomationStatus");
+    const listWrap = $("daneaListWrap");
+    if (!notice && listWrap?.parentNode) {
+      notice = document.createElement("div"); notice.id = "daneaAutomationStatus";
+      notice.className = "hero-sub"; notice.setAttribute("role", "status");
+      listWrap.parentNode.insertBefore(notice, listWrap);
+    }
+    if (notice) notice.textContent = automationNotice();
+    if (S.automation?.workerOwnsDdt && $("daneaAutoCtl")) $("daneaAutoCtl").title = "Scarico automatico dei DDT idonei anche a Hub chiuso.";
+
     // se la vista non è aperta, aggiorna solo pill e stop (evita lavoro)
     if (!isActive) return;
 
@@ -1821,9 +1194,9 @@ Riallineare lo scarico aggiornando i movimenti?`);
         const outSync = isCompletedOutOfSync(c);
         const rowCls = outSync ? "daneaRowBad" : "daneaRowOk";
         const dotCls = outSync ? "bad" : "ok";
-        const stText = outSync ? "AGGIORNATO" : "OK";
+        const stText = outSync ? "DA VERIFICARE" : "OK";
         const btnResync = outSync
-          ? `<button class="btn btn-secondary btn-xs jsDaneaResyncDone" data-key="${escAttr(k)}" type="button">Riallinea</button>`
+          ? `<button class="btn btn-secondary btn-xs jsDaneaResyncDone" data-key="${escAttr(k)}" type="button">Verifica</button>`
           : "";
 
         return `<tr class=\"jsDaneaRow ${rowCls}\" data-key=\"${escAttr(k)}\" data-mode=\"done\" title="Apri">
@@ -1859,7 +1232,8 @@ Riallineare lo scarico aggiornando i movimenti?`);
       const st = ddtStatus(d);
       const ci = ddtCompletionInfo(d);
       const okDot = st.ok ? '<span class="dot ok"></span>' : (ci.onlyNoCode ? '<span class="dot warn"></span>' : '<span class="dot bad"></span>');
-      const stTxt = `${st.green}/${st.total}`;
+      const issue = S.automationStates?.get(String(d.key));
+      const stTxt = issue?.reason ? issue.reason + (issue.code ? " · " + issue.code : "") : `${st.green}/${st.total}`;
       const btnDisabled = ci.canComplete ? "" : "disabled";
       const rowCls = st.ok ? 'daneaRowOk' : (ci.onlyNoCode ? 'daneaRowWarn' : 'daneaRowBad');
       return `<tr class=\"jsDaneaRow ${rowCls}\" data-key=\"${escAttr(d.key)}\" data-mode=\"verify\" title="Apri">
@@ -2157,6 +1531,17 @@ Righe: ${st.total}${extraNoCode}`;
 
     S.busy = true;
     try{
+      const cfg = await automationConfig();
+      if (cfg.workerOwnsDdt) {
+        const issue = S.automationStates?.get(String(ddt.key));
+        const review = ["review", "reopened"].includes(issue?.status);
+        if (review && !confirm(`${issue.reason || "Documento da verificare"}
+
+Confermi di aver verificato il documento e di voler procedere?`)) return;
+        await automationCommand("complete", { key: ddt.key, expectedHash: ddtXmlHashOf(ddt), discharge: autoOn, skipNoCode: noCodeRows > 0, reviewed: review });
+        window.HubInv?.showToast?.(autoOn ? "DDT completato: scarico confermato" : "DDT completato senza scarico");
+        setDetailOpen(false); setTab("done"); return;
+      }
       const { addDoc, setDoc, doc, collection, serverTimestamp, getDocs, query, orderBy } = H.FS;
 
       // Se lo scarico automatico e' disattivato: segna solo come completato (senza movimenti)
@@ -2654,7 +2039,7 @@ Per questo magazzino vengono scaricati SOLO componenti (imballaggi/materie prime
     }catch(e){
       console.error(e);
       try{ window.HubInv?.showToast?.('Errore completamento DDT', 'err'); }catch(_){ }
-      alert('Errore completamento DDT');
+      alert(String(e.message || 'Errore completamento DDT'));
     }finally{
       S.busy = false;
     }
@@ -2663,6 +2048,23 @@ Per questo magazzino vengono scaricati SOLO componenti (imballaggi/materie prime
 
 // ===== BULK: scarica automaticamente TUTTI i DDT verdi (OK) =====
   async function dischargeAllGreenDdts(opts){
+    try {
+      if ((await automationConfig()).workerOwnsDdt) {
+        if (opts?.fromAuto || S.busy) return;
+        cacheCompletedMap();
+        const green = (S.cache || []).filter(d => d?.key && !S.completedMap.has(d.key) && ddtStatus(d).ok && !["review","reopened"].includes(S.automationStates?.get(d.key)?.status));
+        if (!green.length) return;
+        if (!confirm(`Completare ${green.length} DDT${S.autoDischarge ? " con scarico" : " senza scarico"}?`)) return;
+        S.busy = true;
+        let completed = 0;
+        try {
+          for (const ddt of green) { await automationCommand("complete", { key: ddt.key, expectedHash: ddtXmlHashOf(ddt), discharge: !!S.autoDischarge }); completed++; }
+          window.HubInv?.showToast?.(`${completed} DDT completati`);
+        } finally { S.busy = false; }
+        return;
+      }
+    } catch (error) { window.HubInv?.showToast?.(String(error.message || error), "err"); return; }
+
     opts = (opts && typeof opts === "object") ? opts : {};
     const silent = !!opts.silent;
 
@@ -3165,6 +2567,11 @@ async function deleteCompletedByKey(key){
 
     S.busy = true;
     try{
+      const cfg = await automationConfig();
+      if (cfg.workerOwnsDdt) {
+        await automationCommand("reopen", { key: k, expectedHash: ddtXmlHashOf(c) });
+        window.HubInv?.showToast?.("DDT riaperto: movimenti ripristinati insieme"); return;
+      }
       const { deleteDoc, doc } = H.FS;
 
       const ids = Array.isArray(c.movementIds) ? c.movementIds : [];
@@ -3190,7 +2597,7 @@ async function deleteCompletedByKey(key){
       try{ window.HubInv?.showToast?.("DDT eliminato: scarico resettato"); }catch(_){ }
     }catch(e){
       console.error(e);
-      alert("Errore eliminazione");
+      alert(String(e.message || "Errore eliminazione"));
     }finally{
       S.busy = false;
     }
@@ -3394,6 +2801,11 @@ function bindEvents(){
   async function fetchNow(force){
     const H = getHub();
     if (H?.fb?.sessionPhase !== "signed_in") return;
+    if (S.automation?.workerOwnsDdt) {
+      S.lastFetchedAt = S.automation.source?.exportedAt || S.lastFetchedAt;
+      window.dispatchEvent(new CustomEvent("HubDaneaSourceUpdated", { detail: { ok: !S.automation.lastError, sourceAt: S.lastFetchedAt } }));
+      render(); return;
+    }
     if (xmlRequest) return xmlRequest;
     const generation = xmlGeneration;
     const url = String(S.xmlUrl || "").trim();
@@ -3449,6 +2861,7 @@ function bindEvents(){
     S.finished = []; S.fpByCode.clear(); S.fpCats = []; S.fpCatByKey.clear();
     S.selectedKey = ""; S.selected = null;
     S.resyncQueue.clear(); clearTimeout(S.resyncTimer); S.resyncTimer = null;
+    S.automation = null; S.automationStates = new Map(); S.automationError = "";
     render();
     if (event.detail.uid) fetchNow(false);
   });
@@ -3546,6 +2959,8 @@ function bindEvents(){
   }
 
   async function syncParsedToFirestore(parsed){
+    if ((await automationConfig()).workerOwnsDdt) return;
+
     const arr = Array.isArray(parsed) ? parsed : [];
     if (!arr.length) return;
 
@@ -3707,6 +3122,7 @@ function waitForHub(attempt){
     const H = getHub();
     if (H && H.fb && H.fb.db && H.FS){
       S.hub = H;
+      subscribeAutomation();
       subscribeCompleted();
       subscribeCache();
       subscribeFinishedProducts();

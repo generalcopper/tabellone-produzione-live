@@ -5,7 +5,7 @@
      ****************************************************************/
     import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
     import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
-    import {initializeFirestore, collection, doc, setDoc, addDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp, deleteField, getDocs, runTransaction, updateDoc, getDoc} from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
+    import {initializeFirestore, collection, doc, setDoc, addDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp, deleteField, getDocs, runTransaction, updateDoc, getDoc, writeBatch} from "/hub-stock/firestore.mjs?v=20261204-guard1";
     import { getStorage, ref as sRef, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-storage.js";
 
 /* ============================================================
@@ -1793,6 +1793,72 @@
     unsub: { completed:null, finished:null, cache:null, fpcats:null }
   };
 
+  // Server ownership is checked again for each action; an error never falls back to local stock writes.
+  async function automationConfig(){
+    const H = S.hub || getHub();
+    if (!H?.fb?.user || !H?.fb?.db || !H?.FS?.getDoc) throw new Error("Accedi e attendi il caricamento dei dati.");
+    const snap = await H.FS.getDoc(H.FS.doc(H.fb.db, "orgs", H.ORG_ID, "hubDdtAutomation", "main"));
+    const config = snap.exists() ? snap.data() : {};
+    S.automation = config;
+    if (config.workerOwnsDdt) {
+      S.autoMode = !!config.autoEnabled;
+      clearTimeout(S.autoModeTimer); S.autoModeTimer = null;
+      S.lastFetchedAt = config.source?.exportedAt || S.lastFetchedAt;
+      __syncAutoModeUi();
+    }
+    return config;
+  }
+  async function automationCommand(action, fields = {}){
+    const H = S.hub || getHub(), controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 70000);
+    try {
+      const token = await H.fb.user.getIdToken();
+      const response = await fetch("https://hub-ddt-automation-537555699968.europe-west8.run.app/command", {
+        method: "POST", cache: "no-store", credentials: "omit", signal: controller.signal,
+        headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...fields })
+      });
+      const result = await response.json().catch(() => ({ error: response.status === 403 ? "Questa operazione richiede un amministratore." : "Servizio DDT non disponibile. Nessun nuovo tentativo automatico." }));
+      if (!response.ok || result.ok === false) throw new Error(result.error || result.reason || "Scarico non eseguito: verifica necessaria.");
+      return result;
+    } catch (error) {
+      if (error.name === "AbortError") throw new Error("Esito non ancora confermato. Aggiorna i DDT prima di riprovare.");
+      throw error;
+    } finally { clearTimeout(timer); }
+  }
+  function subscribeAutomation(){
+    const H = S.hub || getHub();
+    if (!H?.FS || S.unsub.automation) return;
+    const { doc, collection, onSnapshot } = H.FS;
+    S.unsub.automation = onSnapshot(doc(H.fb.db,"orgs",H.ORG_ID,"hubDdtAutomation","main"), snap => {
+      S.automation = snap.exists() ? snap.data() : {};
+      S.automationError = "";
+      if (S.automation.workerOwnsDdt) {
+        S.autoMode = !!S.automation.autoEnabled;
+        clearTimeout(S.autoModeTimer); S.autoModeTimer = null;
+        S.lastFetchedAt = S.automation.source?.exportedAt || S.lastFetchedAt;
+      }
+      render();
+    }, () => { S.automationError = "Stato automatismo non disponibile"; render(); });
+    S.unsub.automationStates = onSnapshot(collection(H.fb.db,"orgs",H.ORG_ID,"hubDdtState"), snap => {
+      S.automationStates = new Map(snap.docs.map(d => [d.data().key,d.data()])); render();
+    }, () => { S.automationError = "Avvisi scarico non disponibili"; render(); });
+  }
+  function automationNotice(){
+    const cfg = S.automation || {};
+    if (!cfg.workerOwnsDdt) return S.automationError || "";
+    const sourceTime = Date.parse(cfg.source?.exportedAt);
+    const checkedTime = cfg.lastCheckedAt?.toMillis?.() || 0;
+    if (cfg.lastError) return "Scarico sospeso: " + cfg.lastError;
+    if (!Number.isFinite(sourceTime) || Date.now()-sourceTime>90*60*1000) return "Scarico sospeso: lettura Danea non recente. Storico conservato.";
+    if (!checkedTime || Date.now()-checkedTime>15*60*1000) return "Automatismo da verificare: ultimo controllo non recente. Storico conservato.";
+    if (S.automationError) return S.automationError;
+    const issues = [...(S.automationStates?.values() || [])].filter(x => ["blocked","review","reopened"].includes(x.status)).length;
+    return (cfg.autoEnabled ? "Scarico automatico attivo anche a Hub chiuso." : "Scarico automatico sospeso. Completamento manuale disponibile.") + (issues ? ` ${issues} DDT da verificare: consulta lo stato dei documenti.` : "");
+  }
+
+
+  function ddtXmlHashOf(value){ return String(value?.xmlHash || value?.hash || ""); }
   function $(id){ return document.getElementById(id); }
 
   function esc(s){
@@ -1877,7 +1943,14 @@
     try{ ctl.classList.toggle("is-running", !!running); }catch(_){ }
   }
 
-  function setAutoMode(on){
+  async function setAutoMode(on){
+    try {
+      const cfg = await automationConfig();
+      if (cfg.workerOwnsDdt) {
+        await automationCommand("mode", { enabled: !!on });
+        await automationConfig(); render(); return;
+      }
+    } catch (error) { __syncAutoModeUi(); window.HubInv?.showToast?.(String(error.message || error), "err"); return; }
     S.autoMode = !!on;
     __writeAutoModeToLS(S.autoMode);
     __syncAutoModeUi();
@@ -1916,6 +1989,8 @@
   }
 
   async function autoModeTick(){
+    try { if ((await automationConfig()).workerOwnsDdt) { render(); return; } }
+    catch (_) { return; }
     if (!S.autoMode) { __syncAutoModeUi(); return; }
     if (S.busy) { scheduleAutoModeTick(1500); return; }
     if (!S.cacheReady) { scheduleAutoModeTick(1500); return; }
@@ -2470,6 +2545,16 @@
       }
     }
 
+    let notice = $("daneaAutomationStatus");
+    const listWrap = $("daneaListWrap");
+    if (!notice && listWrap?.parentNode) {
+      notice = document.createElement("div"); notice.id = "daneaAutomationStatus";
+      notice.className = "hero-sub"; notice.setAttribute("role", "status");
+      listWrap.parentNode.insertBefore(notice, listWrap);
+    }
+    if (notice) notice.textContent = automationNotice();
+    if (S.automation?.workerOwnsDdt && $("daneaAutoCtl")) $("daneaAutoCtl").title = "Scarico automatico dei DDT idonei anche a Hub chiuso.";
+
     // se la vista non è aperta, aggiorna solo pill e stop (evita lavoro)
     if (!isActive) return;
 
@@ -2525,7 +2610,7 @@
     tbody.innerHTML = filtered.length ? filtered.map(d => {
       const st = ddtStatus(d);
       const okDot = st.ok ? '<span class="dot ok"></span>' : '<span class="dot bad"></span>';
-      const stTxt = `${st.green}/${st.total}`;
+      const stTxt = S.automationStates?.get(String(d.key))?.reason || `${st.green}/${st.total}`;
       const btnDisabled = st.ok ? "" : "disabled";
       return `<tr class=\"jsDaneaRow ${st.ok ? 'daneaRowOk' : 'daneaRowBad'}\" data-key=\"${escAttr(d.key)}\" data-mode=\"verify\" title="Apri">
         <td data-label="Data">${esc(fmtDateIT(d.date) || "—")}</td>
@@ -2752,6 +2837,12 @@ Righe: ${st.total}`);
 
     S.busy = true;
     try{
+      if ((await automationConfig()).workerOwnsDdt) {
+        const issue=S.automationStates?.get(ddt.key),review=["review","reopened"].includes(issue?.status);
+        if(review&&!confirm(`${issue.reason || "Documento da verificare"}\n\nConfermi di aver verificato il documento?`))return;
+        await automationCommand("complete",{key:ddt.key,expectedHash:ddtXmlHashOf(ddt),discharge:autoOn,reviewed:review});
+        window.HubInv?.showToast?.("DDT completato");setDetailOpen(false);setTab("done");return;
+      }
       const { addDoc, setDoc, doc, collection, serverTimestamp } = H.FS;
 
       // Se lo scarico automatico è disattivato: segna solo come completato (senza movimenti)
@@ -3044,6 +3135,22 @@ Disponibili: ${(tot).toLocaleString("it-IT")} (Cerea ${aC.toLocaleString("it-IT"
 
   // ===== BULK: scarica automaticamente TUTTI i DDT verdi (OK) =====
   async function dischargeAllGreenDdts(opts){
+    try {
+      if ((await automationConfig()).workerOwnsDdt) {
+        if (opts?.fromAuto || S.busy) return;
+        cacheCompletedMap();
+        const green = (S.cache || []).filter(d => d?.key && !S.completedMap.has(d.key) && ddtStatus(d).ok && !["review","reopened"].includes(S.automationStates?.get(d.key)?.status));
+        if (!green.length) return;
+        if (!confirm(`Completare ${green.length} DDT${S.autoDischarge ? " con scarico" : " senza scarico"}?`)) return;
+        S.busy = true;
+        let completed = 0;
+        try {
+          for (const ddt of green) { await automationCommand("complete", { key: ddt.key, expectedHash: ddtXmlHashOf(ddt), discharge: !!S.autoDischarge }); completed++; }
+          window.HubInv?.showToast?.(`${completed} DDT completati`);
+        } finally { S.busy = false; }
+        return;
+      }
+    } catch (error) { window.HubInv?.showToast?.(String(error.message || error), "err"); return; }
     opts = (opts && typeof opts === "object") ? opts : {};
     const silent = !!opts.silent;
     const fromAuto = !!opts.fromAuto;
@@ -3376,6 +3483,10 @@ Disponibili: ${(tot).toLocaleString("it-IT")} (Cerea ${aC.toLocaleString("it-IT"
 
     S.busy = true;
     try{
+      if ((await automationConfig()).workerOwnsDdt) {
+        await automationCommand("reopen", {key:k,expectedHash:ddtXmlHashOf(c)});
+        window.HubInv?.showToast?.("DDT riaperto: movimenti ripristinati insieme");return;
+      }
       const { deleteDoc, doc } = H.FS;
       const ids = Array.isArray(c.movementIds) ? c.movementIds : [];
       for (const id of ids){
@@ -3392,7 +3503,7 @@ Disponibili: ${(tot).toLocaleString("it-IT")} (Cerea ${aC.toLocaleString("it-IT"
       try{ window.HubInv?.showToast?.("DDT eliminato: scarico resettato"); }catch(_){}
     }catch(e){
       console.error(e);
-      alert("Errore eliminazione");
+      alert(String(e.message || "Errore eliminazione"));
     }finally{
       S.busy = false;
     }
@@ -3675,6 +3786,7 @@ Disponibili: ${(tot).toLocaleString("it-IT")} (Cerea ${aC.toLocaleString("it-IT"
   }
 
   async function syncParsedToFirestore(parsed){
+    if ((await automationConfig()).workerOwnsDdt) return;
     const arr = Array.isArray(parsed) ? parsed : [];
     if (!arr.length) return;
 
@@ -3834,6 +3946,7 @@ function waitForHub(attempt){
     const H = getHub();
     if (H && H.fb && H.fb.db && H.FS){
       S.hub = H;
+      subscribeAutomation();
       subscribeCompleted();
       subscribeCache();
       subscribeFinishedProducts();
@@ -9044,30 +9157,16 @@ function renderFlowEditItems(groupMaybe){
     async function updateMovementsBulk(ids, patch) {
       const list = (Array.isArray(ids) ? ids : []).filter(Boolean);
       if (!list.length) return;
-
-      // optimistic update (UI immediata)
-      const nowIso = new Date().toISOString();
-      for (const m of state.movements) {
-        if (list.includes(m.id)) {
-          Object.assign(m, patch || {});
-          m.updatedAtIso = nowIso;
-          m.updatedBy = (fb.user && (fb.user.email || fb.user.uid)) ? (fb.user.email || fb.user.uid) : "local";
-        }
-      }
-      renderAll();
-
-      // realtime (Firestore)
       if (fb.user && fb.db) {
-        const updatedBy = (fb.user.email || fb.user.uid || "user");
-        const data = Object.assign({}, patch || {}, { updatedAt: serverTimestamp(), updatedBy });
-        await Promise.all(list.map(async (id) => {
-          await setDoc(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", id), data, { merge: true });
-        }));
+        const data = Object.assign({}, patch || {}, { updatedAt: serverTimestamp(), updatedBy: fb.user.email || fb.user.uid || "user" });
+        const batch = writeBatch(fb.db);
+        for (const id of list) batch.set(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", id), data, { merge: true });
+        await batch.commit();
         return;
       }
-
-      // local fallback
+      for (const m of state.movements) if (list.includes(m.id)) Object.assign(m, patch || {}, { updatedAtIso: new Date().toISOString(), updatedBy: "local" });
       saveLocalData();
+      renderAll();
     }
 
 
@@ -9125,6 +9224,12 @@ async function deleteMovementsBulk(ids) {
     }
   }
 
+  if (fb.user && fb.db) {
+    const batch = writeBatch(fb.db);
+    for (const id of list) batch.delete(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", id));
+    await batch.commit();
+  }
+
   // optimistic update (UI immediata)
   state.movements = (state.movements || []).filter(m => !set.has(m.id));
   renderAll();
@@ -9151,13 +9256,6 @@ async function deleteMovementsBulk(ids) {
 
   // realtime (Firestore)
   if (fb.user && fb.db) {
-    await Promise.all(list.map(async (id) => {
-      try {
-        await deleteDoc(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", id));
-      } catch (e) {
-        console.error("delete movement failed", id, e);
-      }
-    }));
     // best-effort: delete immagini (solo se il documento non esiste più)
     await deleteStoragePaths(pathsToDelete);
     // best-effort: delete indice anti-duplicato (solo se il documento non esiste più)
@@ -9227,33 +9325,11 @@ async function deleteMovementsBulk(ids) {
       const __updateMovementsMany = async (pairs) => {
         const list = Array.isArray(pairs) ? pairs.filter(x => x && x.id && x.patch) : [];
         if (!list.length) return;
-
-        const nowIso = new Date().toISOString();
-
-        // Optimistic local
-        const byId = new Map((state.movements || []).map(mv => [String(mv && mv.id || ""), mv]));
-        for (const it of list) {
-          const mv = byId.get(String(it.id));
-          if (mv) {
-            Object.assign(mv, it.patch || {});
-            mv.updatedAtIso = nowIso;
-            mv.updatedBy = (fb.user && (fb.user.email || fb.user.uid)) ? (fb.user.email || fb.user.uid) : "local";
-          }
-        }
-        renderAll();
-
-        // Realtime (Firestore)
-        if (fb.user && fb.db) {
-          const updatedBy = (fb.user.email || fb.user.uid || "user");
-          await Promise.all(list.map(async (it) => {
-            const data = Object.assign({}, it.patch || {}, { updatedAt: serverTimestamp(), updatedBy });
-            await setDoc(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", String(it.id)), data, { merge: true });
-          }));
-          return;
-        }
-
-        // Local fallback
-        saveLocalData();
+        if (!(fb.user && fb.db)) throw new Error("Salvataggio movimenti disponibile solo con Firebase attivo.");
+        const updatedBy = fb.user.email || fb.user.uid || "user";
+        const batch = writeBatch(fb.db);
+        for (const it of list) batch.set(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", String(it.id)), Object.assign({}, it.patch, { updatedAt: serverTimestamp(), updatedBy }), { merge: true });
+        await batch.commit();
       };
 
       // Helpers: code used?
@@ -10793,16 +10869,14 @@ function getThresholdForKey(k) {
 
 
     // Aggiunge più movimenti in un colpo solo (utile per rettifiche su articoli unificati)
-    async function addMovementsBatch(movements) {
+    async function addMovementsBatch(movements, expectations = []) {
       const list = (Array.isArray(movements) ? movements : []).filter(Boolean);
       if (!list.length) return;
-
-      // realtime (Firestore)
       if (fb.user && fb.db) {
-        let hadLocalFallback = false;
+        const batch = writeBatch(fb.db);
+        for (const expected of expectations) batch.stockExpected(expected);
         for (const mv of list) {
-          try {
-            const payload = {
+          const payload = {
               type: mv.type || "IN",
               customer: mv.customer || "",
               code: mv.code || "",
@@ -10828,86 +10902,29 @@ function getThresholdForKey(k) {
               createdAt: serverTimestamp(),
               createdBy: fb.user.email || fb.user.uid
             };
-            await addDoc(orgCol("inventoryMovements"), payload);
-          } catch (e) {
-            console.error("movement batch write failed, fallback local", e);
-            hadLocalFallback = true;
-            showToast("Errore sync: salvo in locale", "warn");
-            try { state.movements.push(mv); } catch(_){}
-          }
-        }
-        if (hadLocalFallback) {
-          try { saveLocalData(); renderAll(); } catch(_){}
-        }
-        return; // listener aggiorna UI per i movimenti scritti su cloud
-      }
 
-      // local fallback
+          batch.set(doc(orgCol("inventoryMovements")), payload);
+        }
+        try { await batch.commit(); }
+        catch (error) {
+          showToast(String(error.message || "Operazione non salvata. Riprova."), "err");
+          throw error;
+        }
+        return;
+      }
       state.movements.push(...list);
       saveLocalData();
       renderAll();
     }
 
-    async function addMovement(mv) {
-      // realtime (Firestore)
-      if (fb.user && fb.db) {
-        try {
-          const payload = {
-            type: mv.type || "IN",
-            customer: mv.customer || "",
-            code: mv.code || "",
-            item: mv.item || "",
-            uom: String(mv.uom || "").trim(),
-            qtyRaw: String(mv.qtyRaw || "").trim(),
-            qty: safeInt(mv.qty),
-            date: mv.date || "",
-            note: mv.note || "",
-            source: mv.source || "Manual",
-            rawText: mv.rawText || "",
-
-            warehouse: normalizeWarehouse(mv.warehouse || ""),
-
-            docType: mv.docType || "",
-docNum: mv.docNum || "",
-docDateRaw: mv.docDateRaw || "",
-lineIndex: safeInt(mv.lineIndex),
-docPages: __sanitizeDocPages(mv.docPages || mv.docImages),
-            supplierVat: mv.supplierVat || "",
-            docNumKey: mv.docNumKey || "",
-            ddtTripletKey: mv.ddtTripletKey || "",
-            createdAt: serverTimestamp(),
-            createdBy: fb.user.email || fb.user.uid
-          };
-          await addDoc(orgCol("inventoryMovements"), payload);
-          return; // listener aggiorna UI
-        } catch (e) {
-          console.error("movement write failed, fallback local", e);
-          showToast("Errore sync: salvo in locale");
-        }
-      }
-
-      // local fallback
-      state.movements.push(mv);
-      saveLocalData();
-      renderAll();
+    async function addMovement(mv, expectation) {
+      return addMovementsBatch([mv], expectation ? [expectation] : []);
     }
 
 
 async function deleteMovement(id) {
   const mid = String(id || "").trim();
-  if (!mid) return;
-
-  // Se sei loggato, prova una cancellazione "strict" (se fallisce, alza errore)
-  if (fb.user && fb.db) {
-    try {
-      await deleteDoc(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", mid));
-    } catch (e) {
-      throw e;
-    }
-  }
-
-  // Cleanup/UI (include docPages + tripletKey best-effort)
-  await deleteMovementsBulk([mid]);
+  if (mid) await deleteMovementsBulk([mid]);
 }
 
     function makeMovement(fields) {
@@ -14295,7 +14312,7 @@ let __stockRowByKey = new Map();
         rawText: ""
       });
 
-      await addMovement(mv);
+      await addMovement(mv, { ledger: "inventoryMovements", code: r.code, customer: r.customer || "", warehouse: normalizeWarehouse(r.warehouse || __currentWarehouse || ""), scope: "owner", quantity: oldQty });
       showToast(`Quantità aggiornata (${oldQty}→${newQty}) ${__uom}`);
     }
 
@@ -14406,7 +14423,14 @@ let __stockRowByKey = new Map();
       if (!mvs.length) return;
 
       // Batch write (1 render locale invece di N)
-      await addMovementsBatch(mvs);
+      const expectedBins = new Map();
+      for (const m of members) {
+        const key = JSON.stringify([m.code.toLowerCase(), m.warehouse, m.customer.toLowerCase()]);
+        const previous = expectedBins.get(key);
+        if (previous) previous.quantity += m.qty;
+        else expectedBins.set(key, { ledger: "inventoryMovements", code: m.code, customer: m.customer, warehouse: m.warehouse, scope: "owner", quantity: m.qty });
+      }
+      await addMovementsBatch(mvs, [...expectedBins.values()]);
 
       showToast(`Quantità aggiornata (${oldTotal}→${newTotal}) ${__uom}`);
     }
@@ -16830,8 +16854,7 @@ if (mode === "master") {
 
           wBtn.disabled = true;
           try {
-            await addMovement(outMv);
-            await addMovement(inMv);
+            await addMovementsBatch([outMv, inMv]);
             showToast(`Spostato ${mvQty} ${(uomLabel || 'pz')}`);
           } catch (err) {
             console.error(err);
@@ -17597,7 +17620,7 @@ async function handleFileSelection(fileList) {
       mDate.value = todayYYYYMMDD();
     }
 
-    function saveManualModalMovement() {
+    async function saveManualModalMovement() {
       const mv = makeMovement({
         type: modalMovType,
         customer: mCustomer.value,
@@ -17615,9 +17638,11 @@ async function handleFileSelection(fileList) {
         return;
       }
 
-      addMovement(mv);
-      closeMovementModal();
-      showToast("Movimento salvato");
+      try {
+        await addMovement(mv);
+        closeMovementModal();
+        showToast("Movimento salvato");
+      } catch (error) { openModal("Movimento non salvato", String(error.message || error)); }
     }
 
     /****************************************************************
@@ -18546,6 +18571,7 @@ try {
         await ensureSupplierUpsert(__buildSupplierDetailsFromDoc(doc, customer, vatNorm));
         await ensureProductsUpsert(items);
 
+        const importMovements = [];
         let ok = 0;
         let skip = 0;
         let lineIndex = 0;
@@ -18596,10 +18622,11 @@ try {
           });
 
           if (!validateMovementFields(mv)) { skip++; continue; }
-          await addMovement(mv);
+          importMovements.push(mv);
           ok++;
         }
 
+        await addMovementsBatch(importMovements);
         if (ok > 0) showToast(`Carico importato: ${ok} righe${skip ? " (alcune righe scartate)" : ""}`);
         else showToast("Nessuna riga valida da importare");
 

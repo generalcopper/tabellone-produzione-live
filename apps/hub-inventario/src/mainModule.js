@@ -3158,30 +3158,16 @@ function renderFlowEditItems(groupMaybe){
     async function updateMovementsBulk(ids, patch) {
       const list = (Array.isArray(ids) ? ids : []).filter(Boolean);
       if (!list.length) return;
-
-      // optimistic update (UI immediata)
-      const nowIso = new Date().toISOString();
-      for (const m of state.movements) {
-        if (list.includes(m.id)) {
-          Object.assign(m, patch || {});
-          m.updatedAtIso = nowIso;
-          m.updatedBy = (fb.user && (fb.user.email || fb.user.uid)) ? (fb.user.email || fb.user.uid) : "local";
-        }
-      }
-      renderAll();
-
-      // realtime (Firestore)
       if (fb.user && fb.db) {
-        const updatedBy = (fb.user.email || fb.user.uid || "user");
-        const data = Object.assign({}, patch || {}, { updatedAt: serverTimestamp(), updatedBy });
-        await Promise.all(list.map(async (id) => {
-          await setDoc(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", id), data, { merge: true });
-        }));
+        const data = Object.assign({}, patch || {}, { updatedAt: serverTimestamp(), updatedBy: fb.user.email || fb.user.uid || "user" });
+        const batch = writeBatch(fb.db);
+        for (const id of list) batch.set(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", id), data, { merge: true });
+        await batch.commit();
         return;
       }
-
-      // local fallback
+      for (const m of state.movements) if (list.includes(m.id)) Object.assign(m, patch || {}, { updatedAtIso: new Date().toISOString(), updatedBy: "local" });
       saveLocalData();
+      renderAll();
     }
 
 
@@ -3239,6 +3225,12 @@ async function deleteMovementsBulk(ids) {
     }
   }
 
+  if (fb.user && fb.db) {
+    const batch = writeBatch(fb.db);
+    for (const id of list) batch.delete(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", id));
+    await batch.commit();
+  }
+
   // optimistic update (UI immediata)
   state.movements = (state.movements || []).filter(m => !set.has(m.id));
   renderAll();
@@ -3265,13 +3257,6 @@ async function deleteMovementsBulk(ids) {
 
   // realtime (Firestore)
   if (fb.user && fb.db) {
-    await Promise.all(list.map(async (id) => {
-      try {
-        await deleteDoc(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", id));
-      } catch (e) {
-        console.error("delete movement failed", id, e);
-      }
-    }));
     // best-effort: delete immagini (solo se il documento non esiste più)
     await deleteStoragePaths(pathsToDelete);
     // best-effort: delete indice anti-duplicato (solo se il documento non esiste più)
@@ -3341,33 +3326,11 @@ async function deleteMovementsBulk(ids) {
       const __updateMovementsMany = async (pairs) => {
         const list = Array.isArray(pairs) ? pairs.filter(x => x && x.id && x.patch) : [];
         if (!list.length) return;
-
-        const nowIso = new Date().toISOString();
-
-        // Optimistic local
-        const byId = new Map((state.movements || []).map(mv => [String(mv && mv.id || ""), mv]));
-        for (const it of list) {
-          const mv = byId.get(String(it.id));
-          if (mv) {
-            Object.assign(mv, it.patch || {});
-            mv.updatedAtIso = nowIso;
-            mv.updatedBy = (fb.user && (fb.user.email || fb.user.uid)) ? (fb.user.email || fb.user.uid) : "local";
-          }
-        }
-        renderAll();
-
-        // Realtime (Firestore)
-        if (fb.user && fb.db) {
-          const updatedBy = (fb.user.email || fb.user.uid || "user");
-          await Promise.all(list.map(async (it) => {
-            const data = Object.assign({}, it.patch || {}, { updatedAt: serverTimestamp(), updatedBy });
-            await setDoc(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", String(it.id)), data, { merge: true });
-          }));
-          return;
-        }
-
-        // Nessun fallback locale per questo salvataggio: deve restare server-only
-        throw new Error("Salvataggio movimenti disponibile solo con Firebase attivo.");
+        if (!(fb.user && fb.db)) throw new Error("Salvataggio movimenti disponibile solo con Firebase attivo.");
+        const updatedBy = fb.user.email || fb.user.uid || "user";
+        const batch = writeBatch(fb.db);
+        for (const it of list) batch.set(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", String(it.id)), Object.assign({}, it.patch, { updatedAt: serverTimestamp(), updatedBy }), { merge: true });
+        await batch.commit();
       };
 
       // Helpers: code used?
@@ -5024,16 +4987,14 @@ function getThresholdForKey(k) {
     }
 
     // Aggiunge più movimenti in un colpo solo (utile per rettifiche su articoli unificati)
-    async function addMovementsBatch(movements) {
+    async function addMovementsBatch(movements, expectations = []) {
       const list = (Array.isArray(movements) ? movements : []).filter(Boolean);
       if (!list.length) return;
-
-      // realtime (Firestore)
       if (fb.user && fb.db) {
-        let hadLocalFallback = false;
+        const batch = writeBatch(fb.db);
+        for (const expected of expectations) batch.stockExpected(expected);
         for (const mv of list) {
-          try {
-            const payload = {
+          const payload = {
               type: mv.type || "IN",
               customer: mv.customer || "",
               code: mv.code || "",
@@ -5060,89 +5021,30 @@ function getThresholdForKey(k) {
               createdBy: fb.user.email || fb.user.uid
             };
             copyMovementExtraFields(mv, payload);
-            await addDoc(orgCol("inventoryMovements"), payload);
-          } catch (e) {
-            console.error("movement batch write failed, fallback local", e);
-            hadLocalFallback = true;
-            showToast("Errore sync: salvo in locale", "warn");
-            try { state.movements.push(mv); } catch(_){}
-          }
-        }
-        if (hadLocalFallback) {
-          try { saveLocalData(); renderAll(); } catch(_){}
-        }
-        return; // listener aggiorna UI per i movimenti scritti su cloud
-      }
 
-      // local fallback
+          batch.set(doc(orgCol("inventoryMovements")), payload);
+        }
+        try { await batch.commit(); }
+        catch (error) {
+          showToast(String(error.message || "Operazione non salvata. Riprova."), "err");
+          throw error;
+        }
+        return;
+      }
       state.movements.push(...list);
       saveLocalData();
       renderAll();
     }
 
-    async function addMovement(mv) {
-      // realtime (Firestore)
-      if (fb.user && fb.db) {
-        try {
-          const payload = {
-            type: mv.type || "IN",
-            customer: mv.customer || "",
-            code: mv.code || "",
-            item: mv.item || "",
-            uom: String(mv.uom || "").trim(),
-            qtyRaw: String(mv.qtyRaw || "").trim(),
-            qty: safeInt(mv.qty),
-            date: mv.date || "",
-            note: mv.note || "",
-            source: mv.source || "Manual",
-            rawText: mv.rawText || "",
-
-            warehouse: normalizeWarehouse(mv.warehouse || ""),
-
-            docType: mv.docType || "",
-docNum: mv.docNum || "",
-docDateRaw: mv.docDateRaw || "",
-lineIndex: safeInt(mv.lineIndex),
-docPages: __sanitizeDocPages(mv.docPages || mv.docImages),
-            supplierVat: mv.supplierVat || "",
-            docNumKey: mv.docNumKey || "",
-            ddtTripletKey: mv.ddtTripletKey || "",
-            createdAt: serverTimestamp(),
-            createdBy: fb.user.email || fb.user.uid
-          };
-          copyMovementExtraFields(mv, payload);
-          await addDoc(orgCol("inventoryMovements"), payload);
-          return; // listener aggiorna UI
-        } catch (e) {
-          console.error("movement write failed, fallback local", e);
-          showToast("Errore sync: salvo in locale");
-        }
-      }
-
-      // local fallback
-      state.movements.push(mv);
-      saveLocalData();
-      renderAll();
+    async function addMovement(mv, expectation) {
+      return addMovementsBatch([mv], expectation ? [expectation] : []);
     }
 
 
 async function deleteMovement(id) {
   const mid = String(id || "").trim();
-  if (!mid) return;
-
-  // Se sei loggato, prova una cancellazione "strict" (se fallisce, alza errore)
-  if (fb.user && fb.db) {
-    try {
-      await deleteDoc(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", mid));
-    } catch (e) {
-      throw e;
-    }
-  }
-
-  // Cleanup/UI (include docPages + tripletKey best-effort)
-  await deleteMovementsBulk([mid]);
+  if (mid) await deleteMovementsBulk([mid]);
 }
-
 
 async function deletePfProduction(batchId) {
   const batch = String(batchId || "").trim();
@@ -5187,14 +5089,10 @@ async function deletePfProduction(batchId) {
 
     // Realtime (Firestore)
     if (fb.user && fb.db) {
-      // Elimina carico PF
-      for (const mid of finIds) {
-        await deleteDoc(doc(fb.db, "orgs", ORG_ID, "finishedInventoryMovements", mid));
-      }
-      // Elimina scarichi componenti
-      for (const mid of invIds) {
-        await deleteDoc(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", mid));
-      }
+      const deletion = writeBatch(fb.db);
+      for (const mid of finIds) deletion.delete(doc(fb.db, "orgs", ORG_ID, "finishedInventoryMovements", mid));
+      for (const mid of invIds) deletion.delete(doc(fb.db, "orgs", ORG_ID, "inventoryMovements", mid));
+      await deletion.commit();
       return;
     }
 
@@ -9183,7 +9081,7 @@ async function adjustFinishedStockAbsoluteFromRow(row, newAbsQty) {
     createdBy: (fb.user.email || fb.user.uid || "")
   };
 
-  await addDoc(orgCol("finishedInventoryMovements"), mv);
+  await addDoc(orgCol("finishedInventoryMovements"), mv, { ledger: "finishedInventoryMovements", code: r.code, warehouse: WAREHOUSE_FINISHED, quantity: oldQty });
   showToast(`Quantità PF aggiornata (${oldQty}→${newQty}) ${__uom}`);
 }
 
@@ -9895,7 +9793,7 @@ let __stockRowByKey = new Map();
         rawText: ""
       });
 
-      await addMovement(mv);
+      await addMovement(mv, { ledger: "inventoryMovements", code: r.code, customer: r.customer || "", warehouse: normalizeWarehouse(r.warehouse || __currentWarehouse || ""), scope: "owner", quantity: oldQty });
       showToast(`Quantità aggiornata (${oldQty}→${newQty}) ${__uom}`);
     }
 
@@ -10006,7 +9904,14 @@ let __stockRowByKey = new Map();
       if (!mvs.length) return;
 
       // Batch write (1 render locale invece di N)
-      await addMovementsBatch(mvs);
+      const expectedBins = new Map();
+      for (const m of members) {
+        const key = JSON.stringify([m.code.toLowerCase(), m.warehouse, m.customer.toLowerCase()]);
+        const previous = expectedBins.get(key);
+        if (previous) previous.quantity += m.qty;
+        else expectedBins.set(key, { ledger: "inventoryMovements", code: m.code, customer: m.customer, warehouse: m.warehouse, scope: "owner", quantity: m.qty });
+      }
+      await addMovementsBatch(mvs, [...expectedBins.values()]);
 
       showToast(`Quantità aggiornata (${oldTotal}→${newTotal}) ${__uom}`);
     }
@@ -12721,8 +12626,7 @@ if (mode === "master") {
 
           wBtn.disabled = true;
           try {
-            await addMovement(outMv);
-            await addMovement(inMv);
+            await addMovementsBatch([outMv, inMv]);
             showToast(`Spostato ${mvQty} ${(uomLabel || 'pz')}`);
           } catch (err) {
             console.error(err);
@@ -13499,7 +13403,7 @@ async function handleFileSelection(fileList) {
       mDate.value = todayYYYYMMDD();
     }
 
-    function saveManualModalMovement() {
+    async function saveManualModalMovement() {
       const mv = makeMovement({
         type: modalMovType,
         customer: mCustomer.value,
@@ -13517,9 +13421,11 @@ async function handleFileSelection(fileList) {
         return;
       }
 
-      addMovement(mv);
-      closeMovementModal();
-      showToast("Movimento salvato");
+      try {
+        await addMovement(mv);
+        closeMovementModal();
+        showToast("Movimento salvato");
+      } catch (error) { openModal("Movimento non salvato", String(error.message || error)); }
     }
 
     /****************************************************************
@@ -15325,6 +15231,7 @@ try {
         await ensureSupplierUpsert(__buildSupplierDetailsFromDoc(doc, customer, vatNorm));
         await ensureProductsUpsert(items);
 
+        const importMovements = [];
         let ok = 0;
         let skip = 0;
         let lineIndex = 0;
@@ -15375,10 +15282,11 @@ try {
           });
 
           if (!validateMovementFields(mv)) { skip++; continue; }
-          await addMovement(mv);
+          importMovements.push(mv);
           ok++;
         }
 
+        await addMovementsBatch(importMovements);
         if (ok > 0) showToast(`Carico importato: ${ok} righe${skip ? " (alcune righe scartate)" : ""}`);
         else showToast("Nessuna riga valida da importare");
 
