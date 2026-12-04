@@ -46,3 +46,18 @@ try {
   await atomic('status.json', { version: '2026-12-01', at: new Date().toISOString(), state: 'ERROR', error: /^[A-Z0-9_]+$/.test(error.message) ? error.message : 'BRT_RELAY_FAILED' });
   process.exitCode = 1;
 }
+
+// Health reporting is independent of print notices, including after a label relay error.
+try {
+  const { collect: collectHealth } = require('./health-collector.cjs');
+  const event = await collectHealth(root);
+  const { signEvent } = await import(pathToFileURL(join(root, 'publisher.mjs')));
+  const { body, signature } = await signEvent(event);
+  const response = await fetch(ENDPOINT, { method:'POST', redirect:'error', signal:AbortSignal.timeout(20000),
+    headers:{'Content-Type':'application/json','X-LG-Brt-Key':'windows-brt-1','X-LG-Brt-Signature':signature},body });
+  if (!response.ok || (await response.json()).accepted !== true) throw Error('HEALTH_PUBLICATION_FAILED');
+  await atomic('health-status.json',{version:1,at:new Date().toISOString(),state:'READY',problems:event.problems.length});
+} catch (error) {
+  await atomic('health-status.json',{version:1,at:new Date().toISOString(),state:'ERROR',error:'HEALTH_PUBLICATION_FAILED'});
+  process.exitCode=1;
+}

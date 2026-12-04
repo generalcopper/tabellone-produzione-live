@@ -6,6 +6,7 @@ const w = require('./vendor/write-queue');
 const { noticeContext, fallbackText } = require('./vendor/conversation.cjs');
 const { readOperations } = require('./operations');
 const { createBrtService } = require('./brt');
+const { createBrtErrorsService } = require('./brt-errors');
 const { createWasteService } = require('./waste');
 const CONFIG = 'pickingWhatsAppConfig/system';
 const RECIPIENTS = 'pickingWhatsAppRecipients';
@@ -27,6 +28,7 @@ function createService({ db, auth, clock = Date.now }) {
     return { user, directory: docs.filter(d => d.exists).map(d => ({ id: d.id, data: d.data() })) };
   }
   const brt = createBrtService({ db, account, clock });
+  const brtErrors = createBrtErrorsService({ db, account, clock });
   const waste = createWasteService({ db, account, clock });
   async function administrator(bearer) {
     if (!/^Bearer [A-Za-z0-9_.-]+$/.test(bearer || '')) throw problem(401, 'Accedi a Picking.');
@@ -152,6 +154,7 @@ function createService({ db, auth, clock = Date.now }) {
   async function sourceValid(id, delivery) {
     if (delivery.kind === 'test') return true;
     if (delivery.channel === 'BRT') return brt.sourceValid(id, delivery);
+    if (delivery.channel === 'BRT_ERROR') return true; // Revalidated transactionally at dispatch.
     // Waste dates and selected types are re-read inside the dispatch transaction.
     if (delivery.channel === 'RIFIUTI') return true;
     const ledger = delivery.producer === 2 ? null : await db.doc('pickingEmailDeliveries/' + id).get();
@@ -186,6 +189,8 @@ function createService({ db, auth, clock = Date.now }) {
     const config = (await configRef.get()).data() || {};
     if (state !== 'READY') return { jobs: [], enabled: config.enabled === true };
     await importNew(config);
+    try { await brtErrors.enqueue(); }
+    catch (error) { console.error('picking_brt_errors_failed', { code:String(error.code || 'internal') }); }
     if (Array.isArray(body.capabilities) && body.capabilities.includes('waste-v1')) {
       try { await waste.enqueue(config); }
       catch (error) { console.error('picking_waste_enqueue_failed', { code:String(error.code || 'internal') }); }
@@ -233,13 +238,14 @@ function createService({ db, auth, clock = Date.now }) {
       if (d.status !== 'LEASED' || d.token !== body.token || p.millis(d.leaseUntil) <= clock()) {
         throw problem(409, 'Invio non disponibile.');
       }
-      const currentSourceValid = d.channel === 'RIFIUTI' ? await waste.sourceValid(body.id, d, tx, cfg) : validSource;
+      const currentSourceValid = d.channel === 'BRT_ERROR' ? await brtErrors.sourceValid(body.id,d,tx) :
+        d.channel === 'RIFIUTI' ? await waste.sourceValid(body.id, d, tx, cfg) : validSource;
       const allowed = (d.kind === 'test' || cfg.enabled) && currentSourceValid && operations?.hasWork !== false && p.millis(d.expiresAt) > clock() &&
         r?.revision === d.revision && r?.phone === d.phone &&
         p.eligible(r, email.data(), a.user, a.directory, p.millis(d.occurredAt), d.kind === 'test' ? 1 : p.millis(cfg.activatedAt));
       if (!allowed) { tx.update(ref, { status: 'CANCELLED', updatedAt: F.serverTimestamp() }); return { cancelled: true }; }
       tx.update(ref, { status: 'SENDING', startedAt: F.serverTimestamp(), leaseUntil: T.fromMillis(clock() + 120000) });
-      const conversation = noticeContext(d, a, email.data() || {});
+      const conversation = d.channel === 'BRT_ERROR' ? null : noticeContext(d, a, email.data() || {});
       if (conversation && operations) {
         conversation.operations = operations;
         if (d.channel === 'FBM' && operations.state === 'checked') conversation.pendingOrders = operations.pendingOrders;
@@ -304,6 +310,6 @@ function createService({ db, auth, clock = Date.now }) {
     if (body.action === 'receipt') return receipt(body);
     throw problem(400, 'Richiesta non valida.');
   }
-  return { admin, worker, status, brt: brt.ingest };
+  return { admin, worker, status, brt: brt.ingest, brtHealth: brtErrors.ingest };
 }
 module.exports = { createService, CONFIG, RECIPIENTS, DELIVERIES };

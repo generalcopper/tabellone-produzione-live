@@ -30,3 +30,20 @@ Richiesta del titolare del 1 dicembre 2026: aggiungere al motore WhatsApp sul NU
 - Verificata firma con la vera chiave locale e chiave pubblica dell'API. API live rifiuta richiesta BRT senza firma valida (401). NUC aggiornato tornato READY; lettore BRT READY con zero stampe antecedenti recuperate. La prima consegna operativa avverrà con un nuovo lotto realmente stampato.
 
 Per fermare soltanto questi avvisi, disabilitare il task `LG Control Center - BRT WhatsApp`; non fermare il monitor o il ciclo BRT. Qualsiasi ripristino del compositore deve avvenire con il solo worker WhatsApp in pausa e senza invii in corso.
+
+
+## Avvisi privati degli errori BRT — 4 dicembre 2026
+
+Richiesta del titolare: avvisare solo il proprio account WhatsApp quando BRT richiede un intervento; tutti gli altri destinatari conservano le notifiche precedenti.
+
+Il relay esistente trasmette ogni minuto uno stato firmato con uno scopo distinto dalle conferme di stampa. Legge soltanto i file di stato BRT: ordini bloccati, ciclo fallito o fermo, accesso scaduto, stampanti in errore e monitor non aggiornato. Il backend controlla anche l'assenza del relay per oltre cinque minuti, così il PC BRT offline può essere segnalato dal NUC WhatsApp. Le transizioni brevi vengono filtrate per 90 secondi. Nessun recupero di errori storici già risolti.
+
+La configurazione separata `pickingWhatsAppConfig/brtErrors` contiene un solo `ownerUid`, `enabled` e `activatedAt`. Non cambia i flag degli altri destinatari né il consenso generale WhatsApp. Le impostazioni correnti dell'account e del numero sono ricontrollate prima dell'invio. Un errore produce una sola notifica per episodio; quando sparisce l'eventuale messaggio ancora in attesa viene annullato. Se ricompare dopo il ripristino, può essere segnalato nuovamente. Le consegne con esito incerto conservano la protezione esistente contro i reinvii.
+
+Gli avvisi possono riportare il numero dell'ordine e un motivo concreto, senza nome, indirizzo, contatti del cliente o contenuto dei PDF. Il testo è deterministico e non passa dal compositore IA; gli avvisi ordinari conservano il compositore e i modelli attuali. Nessuna modifica al worker WhatsApp sul NUC, alla sessione, alle risorse, alle operazioni di spedizione, al browser BRT, agli orari o a Hosting.
+
+Verifica: 55 test backend con emulatore Firestore isolato (inclusi destinatario esclusivo, concorrenza, ripristino, revoca, cambio numero, assenza del PC e notifiche precedenti); 9 test locali del lettore e dei protocolli. Nessun allarme fittizio inviato in produzione.
+
+Rilascio effettivo: sola funzione `pickingWhatsAppApi`, revisione `pickingwhatsappapi-00013-gur`; impostazioni runtime e segreto invariati, sorgenti runtime pubblicate confrontate con quelle verificate. Relay sul PC BRT aggiornato senza toccare stato e ricevute delle stampe. Backup del relay precedente nella cartella runtime `notifications/whatsapp/backups/brt-owner-errors-20261204/relay.mjs`. Attivazione privata alle 12:47:00 Europe/Rome del 4 dicembre 2026. Segnale firmato ricevuto, zero problemi BRT al collaudo; NUC WhatsApp READY con lo stesso processo.
+
+Per sospendere solo gli errori privati, impostare `pickingWhatsAppConfig/brtErrors.enabled=false`. Non disabilitare il task del relay, perché gestisce anche gli avvisi di stampa già esistenti. Il controllo dipende dalla disponibilità del NUC e della sua connessione WhatsApp; se anche quello è offline il messaggio non può essere recapitato in tempo reale.
