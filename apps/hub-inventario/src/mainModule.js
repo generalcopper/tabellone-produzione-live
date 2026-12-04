@@ -1777,8 +1777,8 @@ btnBackAnag?.addEventListener("click", (e) => { try{ e.preventDefault(); e.stopP
 
       if (activeAnagTab === "products") {
         const mg = String(activeProductsMacroGroup || "").trim();
-        if (mg === "materie_prime") el.textContent = "Prodotti — Materie prime";
-        else if (mg === "imballaggi") el.textContent = "Prodotti — Imballaggi";
+        if (mg === "materie_prime") el.textContent = "Materie prime";
+        else if (mg === "imballaggi") el.textContent = "Imballaggi";
         else el.textContent = "Prodotti";
         return;
       }
@@ -11858,6 +11858,7 @@ async function deleteSupplierCascade(supplierId){
       const aliasHint = isAliasGroup ? "Alias del gruppo (applica a tutti i codici)" : "Alias (se uguale = unifica)";
 
       const headerHtml = `
+        <div class="formSection formSectionFirst">Anagrafica</div>
         <div class="field" style="grid-column: 1 / -1;">
           <label>Nome (DB)</label>
           <div class="qty-editor" style="justify-content:flex-start;">
@@ -11989,22 +11990,23 @@ if (mode === "master") {
 
       
       // Visibilità sedi (Cerea / Concamarise / Prisma)
+      baseFields.push(`<div class="formSection">Sedi e scorte</div>`);
       if (!isAliasGroup) {
         baseFields.push(`
           <div class="field" style="grid-column: 1 / -1;">
             <label>Visibilità inventari</label>
             <div class="inlineRow" style="gap:16px; align-items:center; flex-wrap:wrap;">
-              <label class="inlineRow" style="gap:8px; font-weight:900; color: rgba(0,0,0,.82);">
+              <label class="checkChip">
                 <input id="prodVisCerea" type="checkbox" />
-                <span>Inventario Cerea</span>
+                <span>Cerea</span>
               </label>
-              <label class="inlineRow" style="gap:8px; font-weight:900; color: rgba(0,0,0,.82);">
+              <label class="checkChip">
                 <input id="prodVisConca" type="checkbox" />
-                <span>Inventario Concamarise</span>
+                <span>Concamarise</span>
               </label>
-              <label class="inlineRow" style="gap:8px; font-weight:900; color: rgba(0,0,0,.82);">
+              <label class="checkChip">
                 <input id="prodVisPrisma" type="checkbox" />
-                <span>Inventario Prisma</span>
+                <span>Prisma</span>
               </label>
               <button id="prodVisSave" class="btn btn-primary btn-xs" type="button" disabled>Salva</button>
             </div>
@@ -12089,21 +12091,21 @@ if (mode === "master") {
             <div class="field" style="grid-column: 1 / -1;">
               <label>Stock per sede</label>
               <div class="stack" style="gap:8px;">
-                <div class="inlineRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
+                <div class="inlineRow siteRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
                   <div>
                     <div><strong>Inventario Cerea</strong></div>
                     <div class="td-muted">Totale: ${Number(qCerea||0).toLocaleString("it-IT")} ${h(uomLabel || "pz")}</div>
                   </div>
                   <button id="prodOpenStockCerea" class="btn btn-secondary btn-xs" type="button" ${canC ? "" : "disabled"}>Apri dettaglio</button>
                 </div>
-                <div class="inlineRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
+                <div class="inlineRow siteRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
                   <div>
                     <div><strong>Inventario Concamarise</strong></div>
                     <div class="td-muted">Totale: ${Number(qConca||0).toLocaleString("it-IT")} ${h(uomLabel || "pz")}</div>
                   </div>
                   <button id="prodOpenStockConca" class="btn btn-secondary btn-xs" type="button" ${canK ? "" : "disabled"}>Apri dettaglio</button>
                 </div>
-                <div class="inlineRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
+                <div class="inlineRow siteRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
                   <div>
                     <div><strong>Inventario Prisma</strong></div>
                     <div class="td-muted">Totale: ${Number(qPrisma||0).toLocaleString("it-IT")} ${h(uomLabel || "pz")}</div>
@@ -12233,7 +12235,7 @@ if (mode === "master") {
       if (!mode && isStockCtx && !isAliasGroup) {
         const whLabel = wh ? warehouseLabel(wh) : "";
         invDangerHtml = `
-          <div class="field" style="grid-column: 1 / -1;">
+          <div class="field fieldDanger" style="grid-column: 1 / -1;">
             <label>Azioni (Inventario)</label>
             <div class="inlineRow" style="justify-content:flex-end;">
               <button id="prodDeleteInventory" class="btn btn-danger" type="button">Elimina articolo</button>
@@ -12250,7 +12252,7 @@ if (mode === "master") {
       let dangerHtml = "";
       if (mode === "master" && !isAliasGroup) {
         dangerHtml = `
-          <div class="field" style="grid-column: 1 / -1;">
+          <div class="field fieldDanger" style="grid-column: 1 / -1;">
             <label>Azioni</label>
             <div class="inlineRow" style="justify-content:flex-end;">
               <button id="prodDelete" class="btn btn-danger" type="button">Elimina prodotto</button>
@@ -16501,161 +16503,7 @@ if (importMovementsInput) importMovementsInput.addEventListener("change", async 
     try { if (typeof globalThis !== "undefined") globalThis.formatDocLabel = formatDocLabel; } catch(_){}
 
 
-/* ============================================================
-   UI FIX — Distinta base (Scarica flussi DDT)
-   Normalizza la tabella/lista scelta componenti nel modale "Prodotto finito"
-   (evita stile blu ereditato dai menu).
-   ============================================================ */
-(function(){
-  try{
-    const ID = "hubinv_fp_browse_style_fix_v1";
-    if (document.getElementById(ID)) return;
-    const css = `
-/* Finished product (BOM) — component browse list: look like normal tables */
-#modalFinishedProduct #fpCompBrowseWrap.tableWrap{
-  background: #fff !important;
-  border: 1px solid rgba(12,22,52,.08) !important;
-}
-#modalFinishedProduct #fpCompBrowse{
-  display:block !important;
-}
-#modalFinishedProduct #fpCompBrowse .jsFpBrowsePick{
-  display:block !important;
-  width:100% !important;
-  border: 0 !important;
-  border-bottom: 1px solid rgba(12,22,52,.08) !important;
-  border-radius: 0 !important;
-  background: rgba(255,255,255,.96) !important;
-  color: rgba(0,0,0,.86) !important;
-  padding: 10px 10px !important;
-  font-weight: 850 !important;
-  font-size: 13px !important;
-  line-height: 1.25 !important;
-  text-align: left !important;
-  box-shadow: none !important;
-}
-#modalFinishedProduct #fpCompBrowse .jsFpBrowsePick:hover{
-  background: rgba(0,0,0,.03) !important;
-}
-#modalFinishedProduct #fpCompBrowse .jsFpBrowsePick:active{
-  background: rgba(0,0,0,.06) !important;
-}
-#modalFinishedProduct #fpCompBrowse .jsFpBrowsePick:last-child{
-  border-bottom: 0 !important;
-}
-/* Force neutral table backgrounds inside this modal */
-#modalFinishedProduct .tableWrap{
-  background: #fff !important;
-}
-    `.trim();
-    const st = document.createElement("style");
-    st.id = ID;
-    st.textContent = css;
-    (document.head || document.documentElement).appendChild(st);
-  }catch(_){}
-})();
-
-
-
-/* ============================================================
-   UI TUNE — Tabelle: via di mezzo
-   - + leggibilita': testi/bottoni/campi dentro le tabelle
-   - Inventario: colonna "Nome articolo" piu' larga
-   ============================================================ */
-(function(){
-  try{
-    const ID = "gc_table_density_mid_v1";
-    if (document.getElementById(ID)) return;
-    const css = `
-/* General table readability (mid size) */
-.tableWrap thead th,
-.doc-tableWrap thead th,
-table.dataGrid thead th{
-  font-size: 15px !important;
-  padding: 8px 10px !important;
-  line-height: 1.1 !important;
-}
-.tableWrap tbody td,
-.doc-tableWrap tbody td,
-table.dataGrid tbody td{
-  font-size: 15px !important;
-  padding: 8px 10px !important;
-  line-height: 1.15 !important;
-}
-.tableWrap td input,
-.tableWrap td select,
-.tableWrap td textarea,
-.doc-tableWrap td input,
-.doc-tableWrap td select,
-.doc-tableWrap td textarea{
-  font-size: 15px !important;
-  padding: 7px 10px !important;
-  min-height: 34px !important;
-  border-radius: 10px !important;
-}
-.tableWrap td button,
-.tableWrap td .btn,
-.doc-tableWrap td button,
-.doc-tableWrap td .btn{
-  font-size: 14px !important;
-  padding: 7px 10px !important;
-  min-height: 34px !important;
-}
-/* Mobile stacked labels */
-.tableWrap td::before,
-.doc-tableWrap td::before{
-  font-size: 12px !important;
-}
-
-/* More compact on very small screens (still readable) */
-@media (max-width: 720px){
-  .tableWrap thead th, .doc-tableWrap thead th, table.dataGrid thead th{
-    font-size: 13px !important;
-    padding: 7px 8px !important;
-  }
-  .tableWrap tbody td, .doc-tableWrap tbody td, table.dataGrid tbody td{
-    font-size: 14px !important;
-    padding: 7px 8px !important;
-  }
-  .tableWrap td input, .tableWrap td select, .doc-tableWrap td input, .doc-tableWrap td select{
-    font-size: 14px !important;
-    min-height: 32px !important;
-    padding: 6px 8px !important;
-  }
-}
-
-/* Inventory only: widen first column (Nome articolo) */
-#viewInventory .dataGrid{
-  table-layout: fixed !important;
-}
-#viewInventory .dataGrid th:first-child,
-#viewInventory .dataGrid td:first-child{
-  width: 58% !important;
-  min-width: 420px !important;
-}
-#viewInventory .dataGrid th:nth-child(2),
-#viewInventory .dataGrid td:nth-child(2){
-  width: 16% !important;
-  min-width: 140px !important;
-}
-#viewInventory .dataGrid th:nth-child(3),
-#viewInventory .dataGrid td:nth-child(3){
-  width: 16% !important;
-  min-width: 140px !important;
-}
-#viewInventory .dataGrid th:nth-child(4),
-#viewInventory .dataGrid td:nth-child(4){
-  width: 10% !important;
-  min-width: 90px !important;
-  white-space: nowrap !important;
-}
-    `.trim();
-    const st = document.createElement("style");
-    st.id = ID;
-    st.textContent = css;
-    (document.head || document.documentElement).appendChild(st);
-  }catch(_){ }
-})();
+/* Stili tabelle e distinta base: ora in hub_inventario.css (sezioni 05 e 07). */
 
 /* =========================================================
    2026-01 Patch: Dashboard SVG icons

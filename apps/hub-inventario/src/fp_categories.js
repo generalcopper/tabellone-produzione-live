@@ -74,72 +74,7 @@
       const modal = $("modalFPCategory");
       if (!modal) return;
 
-      // CSS full screen (desktop: con margini del backdrop, mobile: full)
-      try{
-        if (!document.getElementById("fpCatFullCss")){
-          const st = document.createElement("style");
-          st.id = "fpCatFullCss";
-          st.textContent = `
-#modalFPCategory .modalProductContent{\n  width: calc(100vw - 32px) !important;\n  max-width: none !important;\n  height: calc(100dvh - var(--header-h) - 32px) !important;\n  max-height: calc(100dvh - var(--header-h) - 32px) !important;\n}\n@media (max-width: 768px){\n  #modalFPCategory .modalProductContent{\n    width: 100vw !important;\n    height: calc(100dvh - var(--header-h)) !important;\n    max-height: none !important;\n  }\n}`;
-          document.head.appendChild(st);
-        }
-      }catch(_){ }
-
-      // CSS: header/footer fissi, body scroll (tasti sempre visibili)
-      try{
-        if (!document.getElementById("fpCatDockCss")){
-          const st2 = document.createElement("style");
-          st2.id = "fpCatDockCss";
-          st2.textContent = `
-#modalFPCategory .modalProductContent{
-  padding: 0 !important;
-  display: flex !important;
-  flex-direction: column !important;
-  gap: 0 !important;
-  overflow: hidden !important;
-}
-#modalFPCategory .fpCatModalHeader{
-  flex: 0 0 auto;
-  padding: 18px 18px 12px;
-  background: #fff;
-  border-bottom: 1px solid rgba(0,0,0,.08);
-}
-#modalFPCategory .fpCatModalBody{
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 16px 18px;
-  -webkit-overflow-scrolling: touch;
-}
-#modalFPCategory .fpCatModalFooter{
-  flex: 0 0 auto;
-  padding: 12px 18px calc(12px + var(--safe-bot));
-  background: #fff;
-  border-top: 1px solid rgba(0,0,0,.08);
-}
-@media (max-width: 768px){
-  #modalFPCategory .fpCatModalHeader{ padding: 14px 14px 10px; }
-  #modalFPCategory .fpCatModalBody{ padding: 12px 14px; }
-  #modalFPCategory .fpCatModalFooter{ padding: 10px 14px calc(10px + var(--safe-bot)); }
-}
-`;
-          document.head.appendChild(st2);
-        }
-      }catch(_){ }
-
-      // CSS: tabella componenti (BOM) senza righe azzurre, identica alle altre dataGrid
-      try{
-        if (!document.getElementById("fpCatBomTableCss")){
-          const st3 = document.createElement("style");
-          st3.id = "fpCatBomTableCss";
-          st3.textContent = `
-#modalFPCategory #fpCatCompTable tbody tr td{ background: transparent !important; }
-#modalFPCategory #fpCatCompTable tbody tr:hover td{ background: rgba(11,31,58,.04) !important; }
-`;
-          document.head.appendChild(st3);
-        }
-      }catch(_){ }
+      // Layout del modale (testata, corpo scorrevole, piè fisso): ora in hub_inventario.css (sezione 07).
 
       // Subtitle coerente col nuovo workflow
       try{

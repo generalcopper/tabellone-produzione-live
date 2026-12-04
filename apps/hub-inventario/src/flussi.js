@@ -26,7 +26,7 @@
       </div>
 
       <div class="inlineRow listStickyBar" style="justify-content:space-between; align-items:flex-end; gap:12px; margin-top: 10px;">
-        <div class="field" style="flex: 1 1 auto; min-width: 220px;">
+        <div class="field fieldSearch" style="flex: 1 1 auto; min-width: 220px;">
           <label for="flowsSearch">Cerca</label>
           <input id="flowsSearch" placeholder="Documento, fornitore, numero, codice, articolo…" autocomplete="off" />
         </div>

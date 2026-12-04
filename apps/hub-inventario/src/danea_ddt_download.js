@@ -80,27 +80,8 @@
     try{ localStorage.setItem(LS_AUTO_MODE, on ? "1" : "0"); }catch(_){ }
   }
 
-  function __ensureAutoModeCss(){
-    try{
-      if (document.getElementById("daneaAutoModeCss")) return;
-      const st = document.createElement("style");
-      st.id = "daneaAutoModeCss";
-      st.textContent = `
-/* Danea — Auto mode switch (iOS-ish) */
-.daneaAutoCtl{ display:inline-flex; align-items:center; gap:8px; height:36px; padding:0 10px; border-radius:999px; border:1px solid rgba(0,0,0,.12); background:rgba(0,0,0,.02); user-select:none; }
-.daneaAutoCtl.is-on{ border-color: rgba(37,185,79,.35); background: rgba(37,185,79,.12); }
-.daneaAutoCtl.is-running{ border-color: rgba(10,132,255,.28); background: rgba(10,132,255,.10); }
-.daneaAutoLbl{ font-size:12px; font-weight:950; letter-spacing:.02em; color: rgba(0,0,0,.86); white-space:nowrap; }
-.iosSwitch{ position:relative; width:44px; height:24px; display:inline-block; flex:0 0 auto; }
-.iosSwitch input{ position:absolute; opacity:0; width:0; height:0; }
-.iosSwitch .iosSlider{ position:absolute; inset:0; border-radius:999px; background: rgba(0,0,0,.22); transition: background .18s ease; }
-.iosSwitch .iosSlider::before{ content:""; position:absolute; width:20px; height:20px; left:2px; top:2px; border-radius:50%; background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.18); transition: transform .18s ease; }
-.iosSwitch input:checked + .iosSlider{ background: rgba(37,185,79,.72); }
-.iosSwitch input:checked + .iosSlider::before{ transform: translateX(20px); }
-`;
-      document.head.appendChild(st);
-    }catch(_){ }
-  }
+  // Stile dell'interruttore AUTO/MANUALE: ora in hub_inventario.css (sezione 09).
+  function __ensureAutoModeCss(){ }
 
   function __syncAutoModeUi(tmpLabel){
     const ctl = $("daneaAutoCtl");

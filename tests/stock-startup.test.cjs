@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.resolve(__dirname, '../public/hub_app.js'), 'utf8');
-const html = fs.readFileSync(path.resolve(__dirname, '../public/hub_inventario.html'), 'utf8').replace(/<script[^>]*src="(\.\/hub-ui\/[^"]+)"[^>]*><\/script>/g, (_, file) => '<script>' + fs.readFileSync(path.resolve(__dirname, '../public', file), 'utf8') + '</script>');
+const html = fs.readFileSync(path.resolve(__dirname, '../public/hub_inventario.html'), 'utf8').replace(/<script[^>]*src="(\.\/hub-ui\/[^"]+)"[^>]*><\/script>/g, (_, file) => '<script>' + fs.readFileSync(path.resolve(__dirname, '../public', file.split('?')[0]), 'utf8') + '</script>');
 const helpers = source.split('/* START inventory startup helpers */')[1].split('/* END inventory startup helpers */')[0];
 const authCode = source.slice(source.indexOf('    // Startup and synchronization are separate:'), source.indexOf('    function stopRealtime() {'));
 const user = { uid: 'test-member', email: 'member@example.test', displayName: 'Test member' };

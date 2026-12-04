@@ -31,7 +31,7 @@
 
         <div class="inlineRow listStickyBar" style="justify-content: space-between;">
           <div class="inlineRow" style="flex: 1 1 auto;">
-            <div class="field" style="min-width: 220px;">
+            <div class="field fieldSearch" style="min-width: 220px;">
               <label for="fpInvSearch">Cerca</label>
               <input id="fpInvSearch" placeholder="Codice / nome…" />
             </div>

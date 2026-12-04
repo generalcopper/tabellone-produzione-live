@@ -144,7 +144,7 @@ const inventoryStreams = createInventoryStreams(onSnapshot, () => {
   try {
     if (document.getElementById("viewInventory")) return;
 
-    const html = "<div id=\"viewInventory\" class=\"view modalOverlay\">\n  <article class=\"card\" id=\"stockCard\">\n    <div class=\"hd\">\n      <div class=\"overlayHeaderTitle\">\n        <button class=\"iconBtn overlayBack\" id=\"btnBackInv\" type=\"button\" aria-label=\"Indietro\">\u2039</button>\n        <h2>Inventario</h2>\n      </div>\n      <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n        <div class=\"pill\" id=\"pillInvWarehouse\" style=\"display:none\">\u2014</div>\n        <div class=\"pill\" id=\"pillStock\">0 righe</div>\n        <button class=\"iconBtn\" id=\"btnCloseInv\" type=\"button\" aria-label=\"Chiudi\">\u00d7</button>\n      </div>\n    </div>\n    <div class=\"bd\">\n\n      <!-- Step 1: scelta inventario -->\n      <div id=\"invPicker\" class=\"stack\">\n        <div class=\"hero-sub\">Seleziona inventario</div>\n        <div class=\"homeActions\" style=\"grid-template-columns: 1fr; gap: 14px;\">\n          <button class=\"btn btn-primary homeTile\" id=\"btnPickCerea\" type=\"button\" aria-label=\"Inventario Cerea\">\n            <div class=\"homeTileTop\">\n              <svg class=\"homeTileIcon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n                <path d=\"M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zm0 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4z\"/>\n              </svg>\n              <span class=\"homeTileBadge\">CEREA</span>\n            </div>\n            <div class=\"homeTileText\">\n              <div class=\"homeTileTitle\">Inventario Cerea</div>\n              <div class=\"homeTileSub\">Apri stock e categorie</div>\n            </div>\n          </button>\n\n          <button class=\"btn btn-primary homeTile\" id=\"btnPickConcamarise\" type=\"button\" aria-label=\"Inventario Concamarise\">\n            <div class=\"homeTileTop\">\n              <svg class=\"homeTileIcon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n                <path d=\"M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zm0 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4z\"/>\n              </svg>\n              <span class=\"homeTileBadge\">CONCA</span>\n            </div>\n            <div class=\"homeTileText\">\n              <div class=\"homeTileTitle\">Inventario Concamarise</div>\n              <div class=\"homeTileSub\">Apri stock e categorie</div>\n            </div>\n          </button>\n\n          <button class=\"btn btn-primary homeTile\" id=\"btnPickPrisma\" type=\"button\" aria-label=\"Inventario Prisma\">\n            <div class=\"homeTileTop\">\n              <svg class=\"homeTileIcon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n                <path d=\"M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zm0 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4z\"/>\n              </svg>\n              <span class=\"homeTileBadge\">PRISMA</span>\n            </div>\n            <div class=\"homeTileText\">\n              <div class=\"homeTileTitle\">Inventario Prisma</div>\n              <div class=\"homeTileSub\">Apri stock e categorie</div>\n            </div>\n          </button>\n        </div>\n      </div>\n\n      <!-- Step 2: dettaglio inventario selezionato -->\n      <div id=\"invDetail\" class=\"stack\" style=\"display:none;\">\n        <div class=\"inlineRow\" style=\"justify-content:space-between; align-items:flex-end; gap:12px;\">\n          <div class=\"stack\" style=\"flex:1; min-width: 220px;\">\n            <div class=\"hero-sub\" id=\"invDetailTitle\">Inventario</div>\n            <div class=\"muted\">Stock e categorie per sede</div>\n          </div>\n          <button class=\"btn btn-ghost btn-xs\" id=\"btnInvBackPicker\" type=\"button\">\u2190 Cambia inventario</button>\n        </div>\n\n        <div class=\"inlineRow listStickyBar\" style=\"justify-content: space-between;\">\n          <div class=\"inlineRow\" style=\"flex: 1 1 auto;\">\n            <div class=\"field\" style=\"min-width: 220px;\">\n              <label for=\"searchStock\">Cerca</label>\n              <input id=\"searchStock\" placeholder=\"Fornitore / codice / articolo\u2026\" />\n            </div>\n            <div class=\"field\" style=\"min-width: 180px;\">\n              <label for=\"filterCustomer\">Fornitore</label>\n              <select id=\"filterCustomer\">\n                <option value=\"\">Tutti</option>\n              </select>\n            </div>\n            <div class=\"field\" style=\"min-width: 180px;\">\n              <label for=\"filterLow\">Filtro</label>\n              <select id=\"filterLow\">\n                <option value=\"all\">Tutti</option>\n                <option value=\"low\">Solo scorta bassa</option>\n                <option value=\"zero\">Solo zero</option>\n              </select>\n            </div>\n            <div class=\"field\" style=\"min-width: 180px;\">\n              <label for=\"filterCategory\">Categoria</label>\n              <select id=\"filterCategory\">\n                <option value=\"\">Tutte</option>\n                <option value=\"__none\">Non assegnata</option>\n              </select>\n            </div>\n          </div>\n          <div class=\"inlineRow\" style=\"gap:8px; align-items:flex-end;\">\n            <button class=\"btn btn-secondary btn-xs\" id=\"btnPdfBackup\" type=\"button\">PDF backup</button>\n          </div>\n        </div>\n\n        <!-- STOCK (per inventario selezionato) -->\n        <div class=\"tableWrap\" style=\"max-height: 420px; overflow:auto; margin-top: 10px;\">\n          <table class=\"dataGrid\">\n            <thead>\n              <tr>\n                <th>Nome articolo</th>\n                <th>Cod. articolo</th>\n                <th>Categoria</th>\n                <th class=\"qty\">Q.tà</th>\n              </tr>\n            </thead>\n            <tbody id=\"stockTbody\">\n              <tr><td class=\"td-muted\" colspan=\"4\">Seleziona un inventario.</td></tr>\n            </tbody>\n          </table>\n        </div>\n      </div>\n\n    </div>\n  </article>\n</div>";
+    const html = "<div id=\"viewInventory\" class=\"view modalOverlay\">\n  <article class=\"card\" id=\"stockCard\">\n    <div class=\"hd\">\n      <div class=\"overlayHeaderTitle\">\n        <button class=\"iconBtn overlayBack\" id=\"btnBackInv\" type=\"button\" aria-label=\"Indietro\">\u2039</button>\n        <h2>Inventario</h2>\n      </div>\n      <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n        <div class=\"pill\" id=\"pillInvWarehouse\" style=\"display:none\">\u2014</div>\n        <div class=\"pill\" id=\"pillStock\">0 righe</div>\n        <button class=\"iconBtn\" id=\"btnCloseInv\" type=\"button\" aria-label=\"Chiudi\">\u00d7</button>\n      </div>\n    </div>\n    <div class=\"bd\">\n\n      <!-- Step 1: scelta inventario -->\n      <div id=\"invPicker\" class=\"stack\">\n        <div class=\"hero-sub\">Seleziona inventario</div>\n        <div class=\"homeActions\" style=\"grid-template-columns: 1fr; gap: 14px;\">\n          <button class=\"btn btn-primary homeTile\" id=\"btnPickCerea\" type=\"button\" aria-label=\"Inventario Cerea\">\n            <div class=\"homeTileTop\">\n              <svg class=\"homeTileIcon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n                <path d=\"M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zm0 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4z\"/>\n              </svg>\n              <span class=\"homeTileBadge\">CEREA</span>\n            </div>\n            <div class=\"homeTileText\">\n              <div class=\"homeTileTitle\">Inventario Cerea</div>\n              <div class=\"homeTileSub\">Apri stock e categorie</div>\n            </div>\n          </button>\n\n          <button class=\"btn btn-primary homeTile\" id=\"btnPickConcamarise\" type=\"button\" aria-label=\"Inventario Concamarise\">\n            <div class=\"homeTileTop\">\n              <svg class=\"homeTileIcon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n                <path d=\"M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zm0 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4z\"/>\n              </svg>\n              <span class=\"homeTileBadge\">CONCA</span>\n            </div>\n            <div class=\"homeTileText\">\n              <div class=\"homeTileTitle\">Inventario Concamarise</div>\n              <div class=\"homeTileSub\">Apri stock e categorie</div>\n            </div>\n          </button>\n\n          <button class=\"btn btn-primary homeTile\" id=\"btnPickPrisma\" type=\"button\" aria-label=\"Inventario Prisma\">\n            <div class=\"homeTileTop\">\n              <svg class=\"homeTileIcon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n                <path d=\"M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zm0 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4z\"/>\n              </svg>\n              <span class=\"homeTileBadge\">PRISMA</span>\n            </div>\n            <div class=\"homeTileText\">\n              <div class=\"homeTileTitle\">Inventario Prisma</div>\n              <div class=\"homeTileSub\">Apri stock e categorie</div>\n            </div>\n          </button>\n        </div>\n      </div>\n\n      <!-- Step 2: dettaglio inventario selezionato -->\n      <div id=\"invDetail\" class=\"stack\" style=\"display:none;\">\n        <div class=\"inlineRow\" style=\"justify-content:space-between; align-items:flex-end; gap:12px;\">\n          <div class=\"stack\" style=\"flex:1; min-width: 220px;\">\n            <div class=\"hero-sub\" id=\"invDetailTitle\">Inventario</div>\n            <div class=\"muted\">Stock e categorie per sede</div>\n          </div>\n          <button class=\"btn btn-ghost btn-xs\" id=\"btnInvBackPicker\" type=\"button\">\u2190 Cambia inventario</button>\n        </div>\n\n        <div class=\"inlineRow listStickyBar\" style=\"justify-content: space-between;\">\n          <div class=\"inlineRow\" style=\"flex: 1 1 auto;\">\n            <div class=\"field fieldSearch\" style=\"min-width: 220px;\">\n              <label for=\"searchStock\">Cerca</label>\n              <input id=\"searchStock\" placeholder=\"Fornitore / codice / articolo\u2026\" />\n            </div>\n            <div class=\"field\" style=\"min-width: 180px;\">\n              <label for=\"filterCustomer\">Fornitore</label>\n              <select id=\"filterCustomer\">\n                <option value=\"\">Tutti</option>\n              </select>\n            </div>\n            <div class=\"field\" style=\"min-width: 180px;\">\n              <label for=\"filterLow\">Filtro</label>\n              <select id=\"filterLow\">\n                <option value=\"all\">Tutti</option>\n                <option value=\"low\">Solo scorta bassa</option>\n                <option value=\"zero\">Solo zero</option>\n              </select>\n            </div>\n            <div class=\"field\" style=\"min-width: 180px;\">\n              <label for=\"filterCategory\">Categoria</label>\n              <select id=\"filterCategory\">\n                <option value=\"\">Tutte</option>\n                <option value=\"__none\">Non assegnata</option>\n              </select>\n            </div>\n          </div>\n          <div class=\"inlineRow\" style=\"gap:8px; align-items:flex-end;\">\n            <button class=\"btn btn-secondary btn-xs\" id=\"btnPdfBackup\" type=\"button\">PDF backup</button>\n          </div>\n        </div>\n\n        <!-- STOCK (per inventario selezionato) -->\n        <div class=\"tableWrap\" style=\"max-height: 420px; overflow:auto; margin-top: 10px;\">\n          <table class=\"dataGrid\">\n            <thead>\n              <tr>\n                <th>Nome articolo</th>\n                <th>Cod. articolo</th>\n                <th>Categoria</th>\n                <th class=\"qty\">Q.tà</th>\n              </tr>\n            </thead>\n            <tbody id=\"stockTbody\">\n              <tr><td class=\"td-muted\" colspan=\"4\">Seleziona un inventario.</td></tr>\n            </tbody>\n          </table>\n        </div>\n      </div>\n\n    </div>\n  </article>\n</div>";
 
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
@@ -203,7 +203,7 @@ const inventoryStreams = createInventoryStreams(onSnapshot, () => {
 
         <div class="inlineRow listStickyBar" style="justify-content: space-between;">
           <div class="inlineRow" style="flex: 1 1 auto;">
-            <div class="field" style="min-width: 220px;">
+            <div class="field fieldSearch" style="min-width: 220px;">
               <label for="fpInvSearch">Cerca</label>
               <input id="fpInvSearch" placeholder="Codice / nome…" />
             </div>
@@ -1933,7 +1933,7 @@ const tpl = document.createElement("template");
       </div>
 
       <div class="inlineRow listStickyBar" style="justify-content:space-between; align-items:flex-end; gap:12px; margin-top: 10px;">
-        <div class="field" style="flex: 1 1 auto; min-width: 220px;">
+        <div class="field fieldSearch" style="flex: 1 1 auto; min-width: 220px;">
           <label for="flowsSearch">Cerca</label>
           <input id="flowsSearch" placeholder="Documento, fornitore, numero, codice, articolo…" autocomplete="off" />
         </div>
@@ -1974,7 +1974,7 @@ const tpl = document.createElement("template");
     if (root.dataset && root.dataset.injected === "1") return;
     if (root.dataset) root.dataset.injected = "1";
 
-    root.innerHTML = "<article class=\"card\" id=\"daneaDdtCard\">\n      <div class=\"hd\">\n        <div class=\"overlayHeaderTitle\">\n          <button class=\"iconBtn overlayBack\" id=\"btnBackDaneaDdt\" type=\"button\" aria-label=\"Indietro\">‹</button>\n          <h2>DDT clienti</h2>\n        </div>\n        <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n          <div class=\"seg daneaTabs\">\n            <button id=\"daneaTabVerify\" class=\"active\" type=\"button\">Da verificare <span class=\"pill\" id=\"pillDaneaVerify\" style=\"height:auto; padding:2px 8px; border-radius:999px; border:0; background:rgba(10,132,255,.12); color:rgba(0,0,0,.86);\">0</span></button>\n            <button id=\"daneaTabDone\" type=\"button\">Completati <span class=\"pill\" id=\"pillDaneaDone\" style=\"height:auto; padding:2px 8px; border-radius:999px; border:0; background:rgba(0,0,0,.06); color:rgba(0,0,0,.86);\">0</span></button>\n          </div>\n          <div class=\"daneaAutoCtl\" id=\"daneaAutoCtl\" title=\"Scarico automatico dei DDT idonei mentre questa pagina è aperta.\">\n            <span class=\"daneaAutoLbl\" id=\"daneaAutoLbl\">MANUALE</span>\n            <label class=\"iosSwitch\" aria-label=\"Scarico automatico DDT\">\n              <input id=\"daneaAutoSwitch\" type=\"checkbox\" />\n              <span class=\"iosSlider\"></span>\n            </label>\n          </div>\n          <div class=\"pill\" id=\"pillDaneaCount\">0</div>\n          <button class=\"iconBtn\" id=\"btnCloseDaneaDdt\" type=\"button\" aria-label=\"Chiudi\">×</button>\n        </div>\n      </div>\n\n      <div class=\"bd\">\n        <section class=\"daneaSourcePanel\" aria-label=\"Lettura Danea\"><div><span class=\"daneaSourceEyebrow\">COLLEGAMENTO DANEA</span><strong id=\"daneaSourceTitle\">Verifica della lettura…</strong><span id=\"daneaSourceDescription\">Lettura ogni 30 minuti. Giacenze Hub aggiornate in tempo reale.</span></div><div class=\"daneaSourceTime\" id=\"daneaSourceTime\">—</div></section>\n\n        <!-- LIST -->\n        <div id=\"daneaListWrap\" class=\"stack\" style=\"gap:10px;\">\n          <div class=\"inlineRow listStickyBar\" style=\"justify-content:space-between; align-items:flex-end; gap:12px; margin-top: 10px;\">\n            <div class=\"field\" style=\"flex: 1 1 auto; min-width: 220px;\">\n              <label for=\"daneaSearch\">Cerca</label>\n              <input id=\"daneaSearch\" placeholder=\"Numero, data, cliente…\" autocomplete=\"off\" />\n            </div>\n            <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end; margin-left:auto;\">\n              <button class=\"btn btn-ghost mini\" id=\"btnDaneaClear\" type=\"button\">Reset</button>\n              <div class=\"hero-sub\" id=\"daneaMeta\">—</div>\n            </div>\n          </div>\n\n          <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; margin-top: 0; width:100%;\">\n            <table class=\"dataGrid\">\n              <thead>\n                <tr>\n                  <th style=\"width: 120px;\">Data</th>\n                  <th style=\"width: 120px;\">Numero</th>\n                  <th>Cliente</th>\n                  <th style=\"width: 160px;\">Magazzino</th>\n                  <th class=\"qty\" style=\"width: 90px;\">Righe</th>\n                  <th class=\"qty\" style=\"width: 120px;\">Stato</th>\n                  <th style=\"width: 120px;\"></th>\n                </tr>\n              </thead>\n              <tbody id=\"daneaTbody\">\n                <tr><td class=\"td-muted\" colspan=\"7\">Caricamento DDT…</td></tr>\n              </tbody>\n            </table>\n          </div>\n        </div>\n\n        <!-- DETAIL -->\n        <div id=\"daneaDetailWrap\" class=\"stack\" style=\"gap:10px; display:none;\">\n          <div class=\"inlineRow\" style=\"justify-content:space-between; align-items:flex-end; gap:12px;\">\n            <div class=\"stack\" style=\"flex:1; min-width:240px;\">\n              <div class=\"hero-sub\" id=\"daneaDetTitle\">DDT</div>\n              <div class=\"muted\" id=\"daneaDetSubtitle\" style=\"font-weight:900;\">—</div>\n            </div>\n            <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n              <button class=\"btn btn-primary\" id=\"btnDaneaSend\" type=\"button\" disabled>Completa (scarica)</button>\n            </div>\n          </div>\n\n          <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; width:100%;\">\n            <table class=\"dataGrid\">\n              <thead>\n                <tr>\n                  <th style=\"width: 44px;\"></th>\n                  <th style=\"width: 160px;\">Codice</th>\n                  <th>Articolo</th>\n                  <th class=\"qty\" style=\"width: 120px;\">Q.tà</th>\n                  <th style=\"width: 90px;\">U.M.</th>\n                  <th style=\"width: 170px; text-align:right;\">Azioni</th>\n                </tr>\n              </thead>\n              <tbody id=\"daneaItemsTbody\">\n                <tr><td class=\"td-muted\" colspan=\"6\">Apri un DDT.</td></tr>\n              </tbody>\n            </table>\n          </div>\n\n          <div class=\"muted\" id=\"daneaDetFooter\" style=\"font-size:12px; font-weight:900;\">—</div>\n        </div>\n      </div>\n    </article>";
+    root.innerHTML = "<article class=\"card\" id=\"daneaDdtCard\">\n      <div class=\"hd\">\n        <div class=\"overlayHeaderTitle\">\n          <button class=\"iconBtn overlayBack\" id=\"btnBackDaneaDdt\" type=\"button\" aria-label=\"Indietro\">‹</button>\n          <h2>DDT clienti</h2>\n        </div>\n        <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n          <div class=\"seg daneaTabs\">\n            <button id=\"daneaTabVerify\" class=\"active\" type=\"button\">Da verificare <span class=\"pill\" id=\"pillDaneaVerify\" style=\"height:auto; padding:2px 8px; border-radius:999px; border:0; background:rgba(10,132,255,.12); color:rgba(0,0,0,.86);\">0</span></button>\n            <button id=\"daneaTabDone\" type=\"button\">Completati <span class=\"pill\" id=\"pillDaneaDone\" style=\"height:auto; padding:2px 8px; border-radius:999px; border:0; background:rgba(0,0,0,.06); color:rgba(0,0,0,.86);\">0</span></button>\n          </div>\n          <div class=\"daneaAutoCtl\" id=\"daneaAutoCtl\" title=\"Scarico automatico dei DDT idonei mentre questa pagina è aperta.\">\n            <span class=\"daneaAutoLbl\" id=\"daneaAutoLbl\">MANUALE</span>\n            <label class=\"iosSwitch\" aria-label=\"Scarico automatico DDT\">\n              <input id=\"daneaAutoSwitch\" type=\"checkbox\" />\n              <span class=\"iosSlider\"></span>\n            </label>\n          </div>\n          <div class=\"pill\" id=\"pillDaneaCount\">0</div>\n          <button class=\"iconBtn\" id=\"btnCloseDaneaDdt\" type=\"button\" aria-label=\"Chiudi\">×</button>\n        </div>\n      </div>\n\n      <div class=\"bd\">\n        <section class=\"daneaSourcePanel\" aria-label=\"Lettura Danea\"><div><span class=\"daneaSourceEyebrow\">COLLEGAMENTO DANEA</span><strong id=\"daneaSourceTitle\">Verifica della lettura…</strong><span id=\"daneaSourceDescription\">Lettura ogni 30 minuti. Giacenze Hub aggiornate in tempo reale.</span></div><div class=\"daneaSourceTime\" id=\"daneaSourceTime\">—</div></section>\n\n        <!-- LIST -->\n        <div id=\"daneaListWrap\" class=\"stack\" style=\"gap:10px;\">\n          <div class=\"inlineRow listStickyBar\" style=\"justify-content:space-between; align-items:flex-end; gap:12px; margin-top: 10px;\">\n            <div class=\"field fieldSearch\" style=\"flex: 1 1 auto; min-width: 220px;\">\n              <label for=\"daneaSearch\">Cerca</label>\n              <input id=\"daneaSearch\" placeholder=\"Numero, data, cliente…\" autocomplete=\"off\" />\n            </div>\n            <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end; margin-left:auto;\">\n              <button class=\"btn btn-ghost mini\" id=\"btnDaneaClear\" type=\"button\">Reset</button>\n              <div class=\"hero-sub\" id=\"daneaMeta\">—</div>\n            </div>\n          </div>\n\n          <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; margin-top: 0; width:100%;\">\n            <table class=\"dataGrid\" data-mobile-stack=\"on\">\n              <thead>\n                <tr>\n                  <th style=\"width: 120px;\">Data</th>\n                  <th style=\"width: 120px;\">Numero</th>\n                  <th>Cliente</th>\n                  <th style=\"width: 160px;\">Magazzino</th>\n                  <th class=\"qty\" style=\"width: 90px;\">Righe</th>\n                  <th class=\"qty\" style=\"width: 120px;\">Stato</th>\n                  <th style=\"width: 120px;\"></th>\n                </tr>\n              </thead>\n              <tbody id=\"daneaTbody\">\n                <tr><td class=\"td-muted\" colspan=\"7\">Caricamento DDT…</td></tr>\n              </tbody>\n            </table>\n          </div>\n        </div>\n\n        <!-- DETAIL -->\n        <div id=\"daneaDetailWrap\" class=\"stack\" style=\"gap:10px; display:none;\">\n          <div class=\"inlineRow\" style=\"justify-content:space-between; align-items:flex-end; gap:12px;\">\n            <div class=\"stack\" style=\"flex:1; min-width:240px;\">\n              <div class=\"hero-sub\" id=\"daneaDetTitle\">DDT</div>\n              <div class=\"muted\" id=\"daneaDetSubtitle\" style=\"font-weight:900;\">—</div>\n            </div>\n            <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n              <button class=\"btn btn-primary\" id=\"btnDaneaSend\" type=\"button\" disabled>Completa (scarica)</button>\n            </div>\n          </div>\n\n          <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; width:100%;\">\n            <table class=\"dataGrid\" data-mobile-stack=\"on\">\n              <thead>\n                <tr>\n                  <th style=\"width: 44px;\"></th>\n                  <th style=\"width: 160px;\">Codice</th>\n                  <th>Articolo</th>\n                  <th class=\"qty\" style=\"width: 120px;\">Q.tà</th>\n                  <th style=\"width: 90px;\">U.M.</th>\n                  <th style=\"width: 170px; text-align:right;\">Azioni</th>\n                </tr>\n              </thead>\n              <tbody id=\"daneaItemsTbody\">\n                <tr><td class=\"td-muted\" colspan=\"6\">Apri un DDT.</td></tr>\n              </tbody>\n            </table>\n          </div>\n\n          <div class=\"muted\" id=\"daneaDetFooter\" style=\"font-size:12px; font-weight:900;\">—</div>\n        </div>\n      </div>\n    </article>";
   }catch(e){
     try{ console.warn("danea view inject failed", e); }catch(_){ }
   }
@@ -1990,7 +1990,7 @@ const tpl = document.createElement("template");
     try{ if (root.dataset && root.dataset.injected === "1") return; }catch(_){}
     try{ if (root.dataset) root.dataset.injected = "1"; }catch(_){}
 
-    root.innerHTML = "\n      <article class=\"card\" id=\"supplierInvoicesCard\">\n        <div class=\"hd\">\n          <div class=\"overlayHeaderTitle\">\n            <button class=\"iconBtn overlayBack\" id=\"btnBackSupplierInvoices\" type=\"button\" aria-label=\"Indietro\">‹</button>\n            <h2>Fatture fornitori</h2>\n          </div>\n          <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n            <div class=\"pill\" id=\"pillSupplierInvoicesCount\">0</div>\n            <button class=\"iconBtn\" id=\"btnCloseSupplierInvoices\" type=\"button\" aria-label=\"Chiudi\">×</button>\n          </div>\n        </div>\n\n        <div class=\"bd\">\n          <div class=\"stack\" style=\"gap:10px;\">\n            <div class=\"hero-sub\">Carica fatture fornitori (XML)</div>\n\n            <div class=\"td-muted\" style=\"font-weight:900;\">\n              Le fatture che <b>non contengono</b> articoli presenti in inventario vengono scartate automaticamente e non sono visibili.\n            </div>\n\n            <div class=\"inlineRow\" style=\"gap:10px; flex-wrap:wrap; align-items:flex-end;\">\n              <div class=\"field\" style=\"flex:1 1 340px; min-width: 240px;\">\n                <label for=\"supplierInvoicesFiles\">Seleziona file XML (anche multipli)</label>\n                <input id=\"supplierInvoicesFiles\" type=\"file\" multiple accept=\".xml,application/xml,text/xml\" />\n              </div>\n              <button class=\"btn btn-primary\" id=\"btnSupplierInvoicesImport\" type=\"button\">Importa</button>\n              <button class=\"btn btn-ghost btn-xs\" id=\"btnSupplierInvoicesResetFiles\" type=\"button\">Reset</button>\n            </div>\n\n            <div class=\"td-muted\" id=\"supplierInvoicesImportMeta\" style=\"font-weight:900;\">—</div>\n          </div>\n\n          <div class=\"inlineRow listStickyBar\" style=\"justify-content:space-between; align-items:flex-end; gap:12px; margin-top:10px;\">\n            <div class=\"field\" style=\"flex: 1 1 auto; min-width: 220px;\">\n              <label for=\"supplierInvoicesSearch\">Cerca</label>\n              <input id=\"supplierInvoicesSearch\" placeholder=\"Fornitore, numero, data, file…\" autocomplete=\"off\" />\n            </div>\n            <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end; margin-left:auto;\">\n              <button class=\"btn btn-ghost mini\" id=\"btnSupplierInvoicesClear\" type=\"button\">Reset</button>\n              <div class=\"hero-sub\" id=\"supplierInvoicesMeta\">—</div>\n            </div>\n          </div>\n\n          <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; margin-top:10px;\">\n            <table class=\"dataGrid\" id=\"supplierInvoicesTable\">\n              <thead>\n                <tr>\n                  <th style=\"width:120px;\">Data</th>\n                  <th style=\"width:140px;\">Numero</th>\n                  <th>Fornitore</th>\n                  <th class=\"qty\" style=\"width:110px;\">Codici</th>\n                  <th class=\"qty\" style=\"width:130px;\">Prezzi agg.</th>\n                  <th class=\"colHideSm\" style=\"width:220px;\">File</th>\n                </tr>\n              </thead>\n              <tbody id=\"supplierInvoicesTbody\">\n                <tr><td class=\"td-muted\" colspan=\"6\">Nessuna fattura caricata.</td></tr>\n              </tbody>\n            </table>\n          </div>\n        </div>\n      </article>\n    ";
+    root.innerHTML = "\n      <article class=\"card\" id=\"supplierInvoicesCard\">\n        <div class=\"hd\">\n          <div class=\"overlayHeaderTitle\">\n            <button class=\"iconBtn overlayBack\" id=\"btnBackSupplierInvoices\" type=\"button\" aria-label=\"Indietro\">‹</button>\n            <h2>Fatture fornitori</h2>\n          </div>\n          <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n            <div class=\"pill\" id=\"pillSupplierInvoicesCount\">0</div>\n            <button class=\"iconBtn\" id=\"btnCloseSupplierInvoices\" type=\"button\" aria-label=\"Chiudi\">×</button>\n          </div>\n        </div>\n\n        <div class=\"bd\">\n          <div class=\"stack\" style=\"gap:10px;\">\n            <div class=\"hero-sub\">Carica fatture fornitori (XML)</div>\n\n            <div class=\"td-muted\" style=\"font-weight:900;\">\n              Le fatture che <b>non contengono</b> articoli presenti in inventario vengono scartate automaticamente e non sono visibili.\n            </div>\n\n            <div class=\"inlineRow\" style=\"gap:10px; flex-wrap:wrap; align-items:flex-end;\">\n              <div class=\"field\" style=\"flex:1 1 340px; min-width: 240px;\">\n                <label for=\"supplierInvoicesFiles\">Seleziona file XML (anche multipli)</label>\n                <input id=\"supplierInvoicesFiles\" type=\"file\" multiple accept=\".xml,application/xml,text/xml\" />\n              </div>\n              <button class=\"btn btn-primary\" id=\"btnSupplierInvoicesImport\" type=\"button\">Importa</button>\n              <button class=\"btn btn-ghost btn-xs\" id=\"btnSupplierInvoicesResetFiles\" type=\"button\">Reset</button>\n            </div>\n\n            <div class=\"td-muted\" id=\"supplierInvoicesImportMeta\" style=\"font-weight:900;\">—</div>\n          </div>\n\n          <div class=\"inlineRow listStickyBar\" style=\"justify-content:space-between; align-items:flex-end; gap:12px; margin-top:10px;\">\n            <div class=\"field fieldSearch\" style=\"flex: 1 1 auto; min-width: 220px;\">\n              <label for=\"supplierInvoicesSearch\">Cerca</label>\n              <input id=\"supplierInvoicesSearch\" placeholder=\"Fornitore, numero, data, file…\" autocomplete=\"off\" />\n            </div>\n            <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end; margin-left:auto;\">\n              <button class=\"btn btn-ghost mini\" id=\"btnSupplierInvoicesClear\" type=\"button\">Reset</button>\n              <div class=\"hero-sub\" id=\"supplierInvoicesMeta\">—</div>\n            </div>\n          </div>\n\n          <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; margin-top:10px;\">\n            <table class=\"dataGrid\" id=\"supplierInvoicesTable\" data-mobile-stack=\"on\">\n              <thead>\n                <tr>\n                  <th style=\"width:120px;\">Data</th>\n                  <th style=\"width:140px;\">Numero</th>\n                  <th>Fornitore</th>\n                  <th class=\"qty\" style=\"width:110px;\">Codici</th>\n                  <th class=\"qty\" style=\"width:130px;\">Prezzi agg.</th>\n                  <th class=\"colHideSm\" style=\"width:220px;\">File</th>\n                </tr>\n              </thead>\n              <tbody id=\"supplierInvoicesTbody\">\n                <tr><td class=\"td-muted\" colspan=\"6\">Nessuna fattura caricata.</td></tr>\n              </tbody>\n            </table>\n          </div>\n        </div>\n      </article>\n    ";
   }catch(e){
     try{ console.warn("supplierInvoices view inject failed", e); }catch(_){}
   }
@@ -2005,7 +2005,7 @@ const tpl = document.createElement("template");
     if (root.dataset && root.dataset.injected === "1") return;
     if (root.dataset) root.dataset.injected = "1";
 
-    root.innerHTML = "<article class=\"card\" id=\"revenueCard\">\n      <div class=\"hd\">\n        <div class=\"overlayHeaderTitle\">\n          <button class=\"iconBtn overlayBack\" id=\"btnBackRevenue\" type=\"button\" aria-label=\"Indietro\">‹</button>\n          <h2>Fatturato</h2>\n        </div>\n        <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n          <div class=\"pill\" id=\"pillRevenueCount\">0</div>\n          <button class=\"iconBtn\" id=\"btnCloseRevenue\" type=\"button\" aria-label=\"Chiudi\">×</button>\n        </div>\n      </div>\n\n      <div class=\"bd\">\n        <!-- LIST -->\n        <div id=\"revListWrap\" class=\"stack\" style=\"gap:10px;\">\n          <div class=\"inlineRow listStickyBar\" style=\"justify-content:space-between; align-items:flex-end; gap:12px; margin-top: 10px;\">\n            <div class=\"field\" style=\"flex: 1 1 auto; min-width: 220px;\">\n              <label for=\"revSearch\">Cerca</label>\n              <input id=\"revSearch\" placeholder=\"Numero, cliente, codice…\" autocomplete=\"off\" />\n            </div>\n            <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end; margin-left:auto;\">\n              <button class=\"btn btn-ghost mini\" id=\"btnRevClear\" type=\"button\">Reset</button>\n              <div class=\"hero-sub\" id=\"revMeta\">—</div>\n            </div>\n          </div>\n\n          <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; margin-top: 0; width:100%;\">\n            <table class=\"dataGrid\" id=\"revTable\">\n              <thead>\n                <tr>\n                  <th style=\"width: 120px;\">Data</th>\n                  <th style=\"width: 120px;\">Numero</th>\n                  <th>Cliente</th>\n                  <th class=\"qty\" style=\"width: 160px; text-align:right;\">Imponibile</th>\n                  <th class=\"qty\" style=\"width: 140px; text-align:right;\">IVA</th>\n                  <th class=\"qty\" style=\"width: 160px; text-align:right;\">Totale</th>\n                  <th style=\"width: 120px;\"></th>\n                </tr>\n              </thead>\n              <tbody id=\"revTbody\">\n                <tr><td class=\"td-muted\" colspan=\"8\">Carico…</td></tr>\n              </tbody>\n            </table>\n          </div>\n        </div>\n\n        <!-- DETAIL -->\n        <div id=\"revDetailWrap\" class=\"stack\" style=\"gap:10px; display:none;\">\n          <div class=\"inlineRow\" style=\"justify-content:space-between; align-items:flex-end; gap:12px;\">\n            <div class=\"stack\" style=\"flex:1; min-width:240px;\">\n              <div class=\"hero-sub\" id=\"revDetTitle\">DDT</div>\n              <div class=\"muted\" id=\"revDetSubtitle\" style=\"font-weight:900;\">—</div>\n            </div>\n            <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n              <button class=\"btn btn-ghost btn-xs\" id=\"btnRevBackList\" type=\"button\">← Elenco</button>\n            </div>\n          </div>\n\n          <div class=\"inlineRow\" style=\"gap:10px; justify-content:flex-end;\">\n            <div class=\"pill\" id=\"revDetNet\">Imponibile: —</div>\n            <div class=\"pill\" id=\"revDetVat\">IVA: —</div>\n            <div class=\"pill\" id=\"revDetGross\">Totale: —</div>\n          </div>\n\n          <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; width:100%;\">\n            <table class=\"dataGrid\" id=\"revItemsTable\">\n              <thead>\n                <tr>\n                  <th style=\"width: 160px;\">Codice</th>\n                  <th>Articolo</th>\n                  <th class=\"qty\" style=\"width: 110px; text-align:right;\">Q.tà</th>\n                  <th class=\"qty\" style=\"width: 160px; text-align:right;\">Imponibile</th>\n                  <th class=\"qty\" style=\"width: 140px; text-align:right;\">IVA</th>\n                  <th class=\"qty\" style=\"width: 160px; text-align:right;\">Totale</th>\n                </tr>\n              </thead>\n              <tbody id=\"revItemsTbody\">\n                <tr><td class=\"td-muted\" colspan=\"6\">Apri un DDT.</td></tr>\n              </tbody>\n            </table>\n          </div>\n\n          <div class=\"muted\" id=\"revDetFooter\" style=\"font-size:12px; font-weight:900;\">—</div>\n        </div>\n      </div>\n    </article>";
+    root.innerHTML = "<article class=\"card\" id=\"revenueCard\">\n      <div class=\"hd\">\n        <div class=\"overlayHeaderTitle\">\n          <button class=\"iconBtn overlayBack\" id=\"btnBackRevenue\" type=\"button\" aria-label=\"Indietro\">‹</button>\n          <h2>Fatturato</h2>\n        </div>\n        <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n          <div class=\"pill\" id=\"pillRevenueCount\">0</div>\n          <button class=\"iconBtn\" id=\"btnCloseRevenue\" type=\"button\" aria-label=\"Chiudi\">×</button>\n        </div>\n      </div>\n\n      <div class=\"bd\">\n        <!-- LIST -->\n        <div id=\"revListWrap\" class=\"stack\" style=\"gap:10px;\">\n          <div class=\"inlineRow listStickyBar\" style=\"justify-content:space-between; align-items:flex-end; gap:12px; margin-top: 10px;\">\n            <div class=\"field fieldSearch\" style=\"flex: 1 1 auto; min-width: 220px;\">\n              <label for=\"revSearch\">Cerca</label>\n              <input id=\"revSearch\" placeholder=\"Numero, cliente, codice…\" autocomplete=\"off\" />\n            </div>\n            <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end; margin-left:auto;\">\n              <button class=\"btn btn-ghost mini\" id=\"btnRevClear\" type=\"button\">Reset</button>\n              <div class=\"hero-sub\" id=\"revMeta\">—</div>\n            </div>\n          </div>\n\n          <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; margin-top: 0; width:100%;\">\n            <table class=\"dataGrid\" id=\"revTable\" data-mobile-stack=\"on\">\n              <thead>\n                <tr>\n                  <th style=\"width: 120px;\">Data</th>\n                  <th style=\"width: 120px;\">Numero</th>\n                  <th>Cliente</th>\n                  <th class=\"qty\" style=\"width: 160px; text-align:right;\">Imponibile</th>\n                  <th class=\"qty\" style=\"width: 140px; text-align:right;\">IVA</th>\n                  <th class=\"qty\" style=\"width: 160px; text-align:right;\">Totale</th>\n                  <th style=\"width: 120px;\"></th>\n                </tr>\n              </thead>\n              <tbody id=\"revTbody\">\n                <tr><td class=\"td-muted\" colspan=\"8\">Carico…</td></tr>\n              </tbody>\n            </table>\n          </div>\n        </div>\n\n        <!-- DETAIL -->\n        <div id=\"revDetailWrap\" class=\"stack\" style=\"gap:10px; display:none;\">\n          <div class=\"inlineRow\" style=\"justify-content:space-between; align-items:flex-end; gap:12px;\">\n            <div class=\"stack\" style=\"flex:1; min-width:240px;\">\n              <div class=\"hero-sub\" id=\"revDetTitle\">DDT</div>\n              <div class=\"muted\" id=\"revDetSubtitle\" style=\"font-weight:900;\">—</div>\n            </div>\n            <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n              <button class=\"btn btn-ghost btn-xs\" id=\"btnRevBackList\" type=\"button\">← Elenco</button>\n            </div>\n          </div>\n\n          <div class=\"inlineRow\" style=\"gap:10px; justify-content:flex-end;\">\n            <div class=\"pill\" id=\"revDetNet\">Imponibile: —</div>\n            <div class=\"pill\" id=\"revDetVat\">IVA: —</div>\n            <div class=\"pill\" id=\"revDetGross\">Totale: —</div>\n          </div>\n\n          <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; width:100%;\">\n            <table class=\"dataGrid\" id=\"revItemsTable\" data-mobile-stack=\"on\">\n              <thead>\n                <tr>\n                  <th style=\"width: 160px;\">Codice</th>\n                  <th>Articolo</th>\n                  <th class=\"qty\" style=\"width: 110px; text-align:right;\">Q.tà</th>\n                  <th class=\"qty\" style=\"width: 160px; text-align:right;\">Imponibile</th>\n                  <th class=\"qty\" style=\"width: 140px; text-align:right;\">IVA</th>\n                  <th class=\"qty\" style=\"width: 160px; text-align:right;\">Totale</th>\n                </tr>\n              </thead>\n              <tbody id=\"revItemsTbody\">\n                <tr><td class=\"td-muted\" colspan=\"6\">Apri un DDT.</td></tr>\n              </tbody>\n            </table>\n          </div>\n\n          <div class=\"muted\" id=\"revDetFooter\" style=\"font-size:12px; font-weight:900;\">—</div>\n        </div>\n      </div>\n    </article>";
   }catch(e){
     try{ console.warn("revenue view inject failed", e); }catch(_){ }
   }
@@ -2022,7 +2022,7 @@ const tpl = document.createElement("template");
     if (root.dataset && root.dataset.injected === "1") return;
     if (root.dataset) root.dataset.injected = "1";
 
-    root.innerHTML = "<article class=\"card\" id=\"fpCategoriesCard\">\n      <div class=\"hd\">\n        <div class=\"overlayHeaderTitle\">\n          <button class=\"iconBtn overlayBack\" id=\"btnBackFPCategories\" type=\"button\" aria-label=\"Indietro\">‹</button>\n          <h2>Categorie PF</h2>\n        </div>\n        <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n          <div class=\"pill\" id=\"pillFPCategoriesCount\">0</div>\n          <button class=\"iconBtn\" id=\"btnCloseFPCategories\" type=\"button\" aria-label=\"Chiudi\">×</button>\n        </div>\n      </div>\n      <div class=\"bd\">\n\n        <div class=\"inlineRow listStickyBar\" style=\"justify-content:space-between; align-items:flex-end; gap:12px;\">\n          <div class=\"field\" style=\"flex: 1 1 auto; min-width: 220px;\">\n            <label for=\"fpCatSearch\">Cerca</label>\n            <input id=\"fpCatSearch\" placeholder=\"Nome categoria o prodotto finito…\" autocomplete=\"off\" />\n          </div>\n          <button class=\"btn btn-secondary\" id=\"btnFpCatNew\" type=\"button\">Nuova categoria</button>\n        </div>\n\n        <div id=\"fpCatCreateRow\" class=\"fieldGrid\" style=\"display:none; grid-template-columns: 1fr; gap:10px; margin-top: 6px;\">\n          <div class=\"field\" style=\"grid-column: 1 / -1;\">\n            <label>Nuova categoria prodotti finiti</label>\n            <div class=\"inlineRow\" style=\"justify-content:flex-start; gap:10px;\">\n              <input id=\"fpCatNewName\" class=\"qtyEditInput\" type=\"text\" placeholder=\"Nome categoria (es. Sacchetti 1 kg)\" style=\"flex:1 1 260px; min-width: 220px;\" />\n              <button class=\"btn btn-primary btn-xs\" id=\"btnFpCatCreate\" type=\"button\">Crea</button>\n              <button class=\"btn btn-ghost btn-xs\" id=\"btnFpCatCancelCreate\" type=\"button\">Annulla</button>\n            </div>\n            <div class=\"td-muted\" style=\"margin-top:6px;\">Definisci una distinta base per categoria e assegna i prodotti finiti: saranno configurati subito dappertutto.</div>\n          </div>\n        </div>\n\n        <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; margin-top: 10px;\">\n          <table class=\"dataGrid\" id=\"fpCatTable\">\n            <thead>\n              <tr>\n                <th>Categoria</th>\n                <th class=\"qty\" style=\"width: 110px;\">Prodotti</th>\n                <th class=\"qty\" style=\"width: 110px;\">BOM</th>\n                <th style=\"width: 160px; text-align:right;\">Azioni</th>\n              </tr>\n            </thead>\n            <tbody id=\"fpCatTbody\">\n              <tr><td class=\"td-muted\" colspan=\"4\">Carico categorie…</td></tr>\n            </tbody>\n          </table>\n        </div>\n\n      </div>\n    </article>";
+    root.innerHTML = "<article class=\"card\" id=\"fpCategoriesCard\">\n      <div class=\"hd\">\n        <div class=\"overlayHeaderTitle\">\n          <button class=\"iconBtn overlayBack\" id=\"btnBackFPCategories\" type=\"button\" aria-label=\"Indietro\">‹</button>\n          <h2>Categorie PF</h2>\n        </div>\n        <div class=\"inlineRow\" style=\"gap:8px; justify-content:flex-end;\">\n          <div class=\"pill\" id=\"pillFPCategoriesCount\">0</div>\n          <button class=\"iconBtn\" id=\"btnCloseFPCategories\" type=\"button\" aria-label=\"Chiudi\">×</button>\n        </div>\n      </div>\n      <div class=\"bd\">\n\n        <div class=\"inlineRow listStickyBar\" style=\"justify-content:space-between; align-items:flex-end; gap:12px;\">\n          <div class=\"field fieldSearch\" style=\"flex: 1 1 auto; min-width: 220px;\">\n            <label for=\"fpCatSearch\">Cerca</label>\n            <input id=\"fpCatSearch\" placeholder=\"Nome categoria o prodotto finito…\" autocomplete=\"off\" />\n          </div>\n          <button class=\"btn btn-secondary\" id=\"btnFpCatNew\" type=\"button\">Nuova categoria</button>\n        </div>\n\n        <div id=\"fpCatCreateRow\" class=\"fieldGrid\" style=\"display:none; grid-template-columns: 1fr; gap:10px; margin-top: 6px;\">\n          <div class=\"field\" style=\"grid-column: 1 / -1;\">\n            <label>Nuova categoria prodotti finiti</label>\n            <div class=\"inlineRow\" style=\"justify-content:flex-start; gap:10px;\">\n              <input id=\"fpCatNewName\" class=\"qtyEditInput\" type=\"text\" placeholder=\"Nome categoria (es. Sacchetti 1 kg)\" style=\"flex:1 1 260px; min-width: 220px;\" />\n              <button class=\"btn btn-primary btn-xs\" id=\"btnFpCatCreate\" type=\"button\">Crea</button>\n              <button class=\"btn btn-ghost btn-xs\" id=\"btnFpCatCancelCreate\" type=\"button\">Annulla</button>\n            </div>\n            <div class=\"td-muted\" style=\"margin-top:6px;\">Definisci una distinta base per categoria e assegna i prodotti finiti: saranno configurati subito dappertutto.</div>\n          </div>\n        </div>\n\n        <div class=\"tableWrap\" style=\"max-height: 520px; overflow:auto; margin-top: 10px;\">\n          <table class=\"dataGrid\" id=\"fpCatTable\">\n            <thead>\n              <tr>\n                <th>Categoria</th>\n                <th class=\"qty\" style=\"width: 110px;\">Prodotti</th>\n                <th class=\"qty\" style=\"width: 110px;\">BOM</th>\n                <th style=\"width: 160px; text-align:right;\">Azioni</th>\n              </tr>\n            </thead>\n            <tbody id=\"fpCatTbody\">\n              <tr><td class=\"td-muted\" colspan=\"4\">Carico categorie…</td></tr>\n            </tbody>\n          </table>\n        </div>\n\n      </div>\n    </article>";
   }catch(e){
     try{ console.warn("fp_categories_view inject failed", e); }catch(_){ }
   }
@@ -2110,27 +2110,8 @@ const tpl = document.createElement("template");
     try{ localStorage.setItem(LS_AUTO_MODE, on ? "1" : "0"); }catch(_){ }
   }
 
-  function __ensureAutoModeCss(){
-    try{
-      if (document.getElementById("daneaAutoModeCss")) return;
-      const st = document.createElement("style");
-      st.id = "daneaAutoModeCss";
-      st.textContent = `
-/* Danea — Auto mode switch (iOS-ish) */
-.daneaAutoCtl{ display:inline-flex; align-items:center; gap:8px; height:36px; padding:0 10px; border-radius:999px; border:1px solid rgba(0,0,0,.12); background:rgba(0,0,0,.02); user-select:none; }
-.daneaAutoCtl.is-on{ border-color: rgba(37,185,79,.35); background: rgba(37,185,79,.12); }
-.daneaAutoCtl.is-running{ border-color: rgba(10,132,255,.28); background: rgba(10,132,255,.10); }
-.daneaAutoLbl{ font-size:12px; font-weight:950; letter-spacing:.02em; color: rgba(0,0,0,.86); white-space:nowrap; }
-.iosSwitch{ position:relative; width:44px; height:24px; display:inline-block; flex:0 0 auto; }
-.iosSwitch input{ position:absolute; opacity:0; width:0; height:0; }
-.iosSwitch .iosSlider{ position:absolute; inset:0; border-radius:999px; background: rgba(0,0,0,.22); transition: background .18s ease; }
-.iosSwitch .iosSlider::before{ content:""; position:absolute; width:20px; height:20px; left:2px; top:2px; border-radius:50%; background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.18); transition: transform .18s ease; }
-.iosSwitch input:checked + .iosSlider{ background: rgba(37,185,79,.72); }
-.iosSwitch input:checked + .iosSlider::before{ transform: translateX(20px); }
-`;
-      document.head.appendChild(st);
-    }catch(_){ }
-  }
+  // Stile dell'interruttore AUTO/MANUALE: ora in hub_inventario.css (sezione 09).
+  function __ensureAutoModeCss(){ }
 
   function __syncAutoModeUi(tmpLabel){
     const ctl = $("daneaAutoCtl");
@@ -7347,72 +7328,7 @@ function renderList(){
       const modal = $("modalFPCategory");
       if (!modal) return;
 
-      // CSS full screen (desktop: con margini del backdrop, mobile: full)
-      try{
-        if (!document.getElementById("fpCatFullCss")){
-          const st = document.createElement("style");
-          st.id = "fpCatFullCss";
-          st.textContent = `
-#modalFPCategory .modalProductContent{\n  width: calc(100vw - 32px) !important;\n  max-width: none !important;\n  height: calc(100dvh - var(--header-h) - 32px) !important;\n  max-height: calc(100dvh - var(--header-h) - 32px) !important;\n}\n@media (max-width: 768px){\n  #modalFPCategory .modalProductContent{\n    width: 100vw !important;\n    height: calc(100dvh - var(--header-h)) !important;\n    max-height: none !important;\n  }\n}`;
-          document.head.appendChild(st);
-        }
-      }catch(_){ }
-
-      // CSS: header/footer fissi, body scroll (tasti sempre visibili)
-      try{
-        if (!document.getElementById("fpCatDockCss")){
-          const st2 = document.createElement("style");
-          st2.id = "fpCatDockCss";
-          st2.textContent = `
-#modalFPCategory .modalProductContent{
-  padding: 0 !important;
-  display: flex !important;
-  flex-direction: column !important;
-  gap: 0 !important;
-  overflow: hidden !important;
-}
-#modalFPCategory .fpCatModalHeader{
-  flex: 0 0 auto;
-  padding: 18px 18px 12px;
-  background: #fff;
-  border-bottom: 1px solid rgba(0,0,0,.08);
-}
-#modalFPCategory .fpCatModalBody{
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 16px 18px;
-  -webkit-overflow-scrolling: touch;
-}
-#modalFPCategory .fpCatModalFooter{
-  flex: 0 0 auto;
-  padding: 12px 18px calc(12px + var(--safe-bot));
-  background: #fff;
-  border-top: 1px solid rgba(0,0,0,.08);
-}
-@media (max-width: 768px){
-  #modalFPCategory .fpCatModalHeader{ padding: 14px 14px 10px; }
-  #modalFPCategory .fpCatModalBody{ padding: 12px 14px; }
-  #modalFPCategory .fpCatModalFooter{ padding: 10px 14px calc(10px + var(--safe-bot)); }
-}
-`;
-          document.head.appendChild(st2);
-        }
-      }catch(_){ }
-
-      // CSS: tabella componenti (BOM) senza righe azzurre, identica alle altre dataGrid
-      try{
-        if (!document.getElementById("fpCatBomTableCss")){
-          const st3 = document.createElement("style");
-          st3.id = "fpCatBomTableCss";
-          st3.textContent = `
-#modalFPCategory #fpCatCompTable tbody tr td{ background: transparent !important; }
-#modalFPCategory #fpCatCompTable tbody tr:hover td{ background: rgba(11,31,58,.04) !important; }
-`;
-          document.head.appendChild(st3);
-        }
-      }catch(_){ }
+      // Layout del modale (testata, corpo scorrevole, piè fisso): ora in hub_inventario.css (sezione 07).
 
       // Subtitle coerente col nuovo workflow
       try{
@@ -11564,8 +11480,8 @@ btnBackAnag?.addEventListener("click", (e) => { try{ e.preventDefault(); e.stopP
 
       if (activeAnagTab === "products") {
         const mg = String(activeProductsMacroGroup || "").trim();
-        if (mg === "materie_prime") el.textContent = "Prodotti — Materie prime";
-        else if (mg === "imballaggi") el.textContent = "Prodotti — Imballaggi";
+        if (mg === "materie_prime") el.textContent = "Materie prime";
+        else if (mg === "imballaggi") el.textContent = "Imballaggi";
         else el.textContent = "Prodotti";
         return;
       }
@@ -21645,6 +21561,7 @@ async function deleteSupplierCascade(supplierId){
       const aliasHint = isAliasGroup ? "Alias del gruppo (applica a tutti i codici)" : "Alias (se uguale = unifica)";
 
       const headerHtml = `
+        <div class="formSection formSectionFirst">Anagrafica</div>
         <div class="field" style="grid-column: 1 / -1;">
           <label>Nome (DB)</label>
           <div class="qty-editor" style="justify-content:flex-start;">
@@ -21776,22 +21693,23 @@ if (mode === "master") {
 
       
       // Visibilità sedi (Cerea / Concamarise / Prisma)
+      baseFields.push(`<div class="formSection">Sedi e scorte</div>`);
       if (!isAliasGroup) {
         baseFields.push(`
           <div class="field" style="grid-column: 1 / -1;">
             <label>Visibilità inventari</label>
             <div class="inlineRow" style="gap:16px; align-items:center; flex-wrap:wrap;">
-              <label class="inlineRow" style="gap:8px; font-weight:900; color: rgba(0,0,0,.82);">
+              <label class="checkChip">
                 <input id="prodVisCerea" type="checkbox" />
-                <span>Inventario Cerea</span>
+                <span>Cerea</span>
               </label>
-              <label class="inlineRow" style="gap:8px; font-weight:900; color: rgba(0,0,0,.82);">
+              <label class="checkChip">
                 <input id="prodVisConca" type="checkbox" />
-                <span>Inventario Concamarise</span>
+                <span>Concamarise</span>
               </label>
-              <label class="inlineRow" style="gap:8px; font-weight:900; color: rgba(0,0,0,.82);">
+              <label class="checkChip">
                 <input id="prodVisPrisma" type="checkbox" />
-                <span>Inventario Prisma</span>
+                <span>Prisma</span>
               </label>
               <button id="prodVisSave" class="btn btn-primary btn-xs" type="button" disabled>Salva</button>
             </div>
@@ -21876,21 +21794,21 @@ if (mode === "master") {
             <div class="field" style="grid-column: 1 / -1;">
               <label>Stock per sede</label>
               <div class="stack" style="gap:8px;">
-                <div class="inlineRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
+                <div class="inlineRow siteRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
                   <div>
                     <div><strong>Inventario Cerea</strong></div>
                     <div class="td-muted">Totale: ${Number(qCerea||0).toLocaleString("it-IT")} ${h(uomLabel || "pz")}</div>
                   </div>
                   <button id="prodOpenStockCerea" class="btn btn-secondary btn-xs" type="button" ${canC ? "" : "disabled"}>Apri dettaglio</button>
                 </div>
-                <div class="inlineRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
+                <div class="inlineRow siteRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
                   <div>
                     <div><strong>Inventario Concamarise</strong></div>
                     <div class="td-muted">Totale: ${Number(qConca||0).toLocaleString("it-IT")} ${h(uomLabel || "pz")}</div>
                   </div>
                   <button id="prodOpenStockConca" class="btn btn-secondary btn-xs" type="button" ${canK ? "" : "disabled"}>Apri dettaglio</button>
                 </div>
-                <div class="inlineRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
+                <div class="inlineRow siteRow" style="justify-content: space-between; gap:10px; align-items:center; flex-wrap:wrap;">
                   <div>
                     <div><strong>Inventario Prisma</strong></div>
                     <div class="td-muted">Totale: ${Number(qPrisma||0).toLocaleString("it-IT")} ${h(uomLabel || "pz")}</div>
@@ -22020,7 +21938,7 @@ if (mode === "master") {
       if (!mode && isStockCtx && !isAliasGroup) {
         const whLabel = wh ? warehouseLabel(wh) : "";
         invDangerHtml = `
-          <div class="field" style="grid-column: 1 / -1;">
+          <div class="field fieldDanger" style="grid-column: 1 / -1;">
             <label>Azioni (Inventario)</label>
             <div class="inlineRow" style="justify-content:flex-end;">
               <button id="prodDeleteInventory" class="btn btn-danger" type="button">Elimina articolo</button>
@@ -22037,7 +21955,7 @@ if (mode === "master") {
       let dangerHtml = "";
       if (mode === "master" && !isAliasGroup) {
         dangerHtml = `
-          <div class="field" style="grid-column: 1 / -1;">
+          <div class="field fieldDanger" style="grid-column: 1 / -1;">
             <label>Azioni</label>
             <div class="inlineRow" style="justify-content:flex-end;">
               <button id="prodDelete" class="btn btn-danger" type="button">Elimina prodotto</button>
@@ -26288,161 +26206,7 @@ if (importMovementsInput) importMovementsInput.addEventListener("change", async 
     try { if (typeof globalThis !== "undefined") globalThis.formatDocLabel = formatDocLabel; } catch(_){}
 
 
-/* ============================================================
-   UI FIX — Distinta base (Scarica flussi DDT)
-   Normalizza la tabella/lista scelta componenti nel modale "Prodotto finito"
-   (evita stile blu ereditato dai menu).
-   ============================================================ */
-(function(){
-  try{
-    const ID = "hubinv_fp_browse_style_fix_v1";
-    if (document.getElementById(ID)) return;
-    const css = `
-/* Finished product (BOM) — component browse list: look like normal tables */
-#modalFinishedProduct #fpCompBrowseWrap.tableWrap{
-  background: #fff !important;
-  border: 1px solid rgba(12,22,52,.08) !important;
-}
-#modalFinishedProduct #fpCompBrowse{
-  display:block !important;
-}
-#modalFinishedProduct #fpCompBrowse .jsFpBrowsePick{
-  display:block !important;
-  width:100% !important;
-  border: 0 !important;
-  border-bottom: 1px solid rgba(12,22,52,.08) !important;
-  border-radius: 0 !important;
-  background: rgba(255,255,255,.96) !important;
-  color: rgba(0,0,0,.86) !important;
-  padding: 10px 10px !important;
-  font-weight: 850 !important;
-  font-size: 13px !important;
-  line-height: 1.25 !important;
-  text-align: left !important;
-  box-shadow: none !important;
-}
-#modalFinishedProduct #fpCompBrowse .jsFpBrowsePick:hover{
-  background: rgba(0,0,0,.03) !important;
-}
-#modalFinishedProduct #fpCompBrowse .jsFpBrowsePick:active{
-  background: rgba(0,0,0,.06) !important;
-}
-#modalFinishedProduct #fpCompBrowse .jsFpBrowsePick:last-child{
-  border-bottom: 0 !important;
-}
-/* Force neutral table backgrounds inside this modal */
-#modalFinishedProduct .tableWrap{
-  background: #fff !important;
-}
-    `.trim();
-    const st = document.createElement("style");
-    st.id = ID;
-    st.textContent = css;
-    (document.head || document.documentElement).appendChild(st);
-  }catch(_){}
-})();
-
-
-
-/* ============================================================
-   UI TUNE — Tabelle: via di mezzo
-   - + leggibilita': testi/bottoni/campi dentro le tabelle
-   - Inventario: colonna "Nome articolo" piu' larga
-   ============================================================ */
-(function(){
-  try{
-    const ID = "gc_table_density_mid_v1";
-    if (document.getElementById(ID)) return;
-    const css = `
-/* General table readability (mid size) */
-.tableWrap thead th,
-.doc-tableWrap thead th,
-table.dataGrid thead th{
-  font-size: 15px !important;
-  padding: 8px 10px !important;
-  line-height: 1.1 !important;
-}
-.tableWrap tbody td,
-.doc-tableWrap tbody td,
-table.dataGrid tbody td{
-  font-size: 15px !important;
-  padding: 8px 10px !important;
-  line-height: 1.15 !important;
-}
-.tableWrap td input,
-.tableWrap td select,
-.tableWrap td textarea,
-.doc-tableWrap td input,
-.doc-tableWrap td select,
-.doc-tableWrap td textarea{
-  font-size: 15px !important;
-  padding: 7px 10px !important;
-  min-height: 34px !important;
-  border-radius: 10px !important;
-}
-.tableWrap td button,
-.tableWrap td .btn,
-.doc-tableWrap td button,
-.doc-tableWrap td .btn{
-  font-size: 14px !important;
-  padding: 7px 10px !important;
-  min-height: 34px !important;
-}
-/* Mobile stacked labels */
-.tableWrap td::before,
-.doc-tableWrap td::before{
-  font-size: 12px !important;
-}
-
-/* More compact on very small screens (still readable) */
-@media (max-width: 720px){
-  .tableWrap thead th, .doc-tableWrap thead th, table.dataGrid thead th{
-    font-size: 13px !important;
-    padding: 7px 8px !important;
-  }
-  .tableWrap tbody td, .doc-tableWrap tbody td, table.dataGrid tbody td{
-    font-size: 14px !important;
-    padding: 7px 8px !important;
-  }
-  .tableWrap td input, .tableWrap td select, .doc-tableWrap td input, .doc-tableWrap td select{
-    font-size: 14px !important;
-    min-height: 32px !important;
-    padding: 6px 8px !important;
-  }
-}
-
-/* Inventory only: widen first column (Nome articolo) */
-#viewInventory .dataGrid{
-  table-layout: fixed !important;
-}
-#viewInventory .dataGrid th:first-child,
-#viewInventory .dataGrid td:first-child{
-  width: 58% !important;
-  min-width: 420px !important;
-}
-#viewInventory .dataGrid th:nth-child(2),
-#viewInventory .dataGrid td:nth-child(2){
-  width: 16% !important;
-  min-width: 140px !important;
-}
-#viewInventory .dataGrid th:nth-child(3),
-#viewInventory .dataGrid td:nth-child(3){
-  width: 16% !important;
-  min-width: 140px !important;
-}
-#viewInventory .dataGrid th:nth-child(4),
-#viewInventory .dataGrid td:nth-child(4){
-  width: 10% !important;
-  min-width: 90px !important;
-  white-space: nowrap !important;
-}
-    `.trim();
-    const st = document.createElement("style");
-    st.id = ID;
-    st.textContent = css;
-    (document.head || document.documentElement).appendChild(st);
-  }catch(_){ }
-})();
+/* Stili tabelle e distinta base: ora in hub_inventario.css (sezioni 05 e 07). */
 
 /* =========================================================
    2026-01 Patch: Dashboard SVG icons
