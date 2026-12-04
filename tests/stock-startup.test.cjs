@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.resolve(__dirname, '../public/hub_app.js'), 'utf8');
-const html = fs.readFileSync(path.resolve(__dirname, '../public/hub_inventario.html'), 'utf8');
+const html = fs.readFileSync(path.resolve(__dirname, '../public/hub_inventario.html'), 'utf8').replace(/<script[^>]*src="(\.\/hub-ui\/[^"]+)"[^>]*><\/script>/g, (_, file) => '<script>' + fs.readFileSync(path.resolve(__dirname, '../public', file), 'utf8') + '</script>');
 const helpers = source.split('/* START inventory startup helpers */')[1].split('/* END inventory startup helpers */')[0];
 const authCode = source.slice(source.indexOf('    // Startup and synchronization are separate:'), source.indexOf('    function stopRealtime() {'));
 const user = { uid: 'test-member', email: 'member@example.test', displayName: 'Test member' };
@@ -194,14 +194,14 @@ test('HTML bootstrap exposes Retry when the module never loads', async () => {
 test('Danea fetches are single-flight, bounded and discarded after a session change', async () => {
   let calls = [], ingested = [], resolve;
   const S = { xmlUrl: 'https://example.test/ddt', completedMap: new Map(), cacheMap: new Map(), fpByCode: new Map(), fpCatByKey: new Map(), resyncQueue: new Map() };
-  const hub = { fb: { sessionPhase: 'signed_in' } };
+  const hub = { fb: { sessionPhase: 'signed_in', user: { getIdToken: async () => 'firebase-test-token' } } };
   const e = environment({ S, AbortController, getHub: () => hub, ingestXml: body => ingested.push(body), render() {},
     fetch: (url, options) => new Promise((r, reject) => { resolve = r; calls.push(options); options.signal.addEventListener('abort', () => reject(new Error('Aborted'))); }) });
   const code = source.slice(source.indexOf('  let xmlRequest = null;'), source.indexOf('  function startPolling(){'));
   vm.runInContext(code, e.context);
-  const first = e.context.fetchNow(false), second = e.context.fetchNow(false); assert.equal(calls.length, 1);
+  const first = e.context.fetchNow(false), second = e.context.fetchNow(false); await flush(); assert.equal(calls.length, 1); assert.equal(calls[0].headers.Authorization, 'Bearer firebase-test-token');
   await e.time.advance(12000); await Promise.all([first, second]); assert.equal(calls[0].signal.aborted, true);
-  const third = e.context.fetchNow(false); assert.equal(calls.length, 2);
+  const third = e.context.fetchNow(false); await flush(); assert.equal(calls.length, 2);
   hub.fb.sessionPhase = 'signed_out'; e.window.dispatchEvent({ type: 'HubInventorySession', detail: { uid: '' } });
   resolve({ ok: true, text: async () => 'stale XML' }); await third;
   assert.deepEqual(ingested, []); await e.context.fetchNow(false); assert.equal(calls.length, 2);

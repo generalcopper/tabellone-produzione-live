@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {plan} from '../services/ddt/planner.mjs';
+const ddt={key:'1__2026-12-04',number:'1',date:'2026-12-04',warehouse:'Produzione',rows:[{code:'PF',qty:5,desc:'Prodotto'}]};
+const context={finishedProducts:[{code:'PF',components:[{code:'RAW',qty:2}]}],inventoryMovements:[{code:'RAW',qty:100,type:'IN',warehouse:'cerea',customer:'A'}]};
+test('componenti: nessuno scarico PF e input immutato',()=>{const before=JSON.stringify(context);const p=plan(ddt,context);assert.equal(p.ok,true);assert.equal(p.movements.length,1);assert.equal(p.movements[0].data.qty,10);assert.equal(p.movements[0].collection,'inventoryMovements');assert.equal(JSON.stringify(context),before);});
+test('agenti: solo PF e somma righe duplicate',()=>{const d={...ddt,warehouse:'Magazzino agenti',rows:[...ddt.rows,...ddt.rows]};const c={...context,finishedInventoryMovements:[{code:'PF',qty:10,type:'IN'}]};const p=plan(d,c);assert.equal(p.ok,true);assert.equal(p.movements[0].data.qty,10);assert.equal(p.movements[0].collection,'finishedInventoryMovements');c.finishedInventoryMovements[0].qty=9;assert.equal(plan(d,c).ok,false);});
+test('distinta categoria prevale sul prodotto',()=>{const c={...context,finishedProducts:[{...context.finishedProducts[0],categoryKey:'categoria'}],finishedProductCategories:[{key:'categoria',bom:[{code:'RAW',qty:3}]}]};assert.equal(plan(ddt,c).movements[0].data.qty,15);});
+test('frazione distinta e arrotondamento finale',()=>{const c={...context,finishedProducts:[{code:'PF',components:[{code:'RAW',qtyRaw:'1/2'}]}]};assert.equal(plan(ddt,c).movements[0].data.qty,3);});
+test('scorte insufficienti: nessun piano parziale',()=>{const c={...context,inventoryMovements:[{code:'RAW',qty:9,type:'IN'}]};const p=plan(ddt,c);assert.equal(p.ok,false);assert.equal(p.movements,undefined);});
+test('ripartizione sede e proprietario non porta un proprietario in negativo',()=>{const c={...context,inventoryMovements:[{code:'RAW',qty:5,type:'IN',warehouse:'prisma',customer:'A'},{code:'RAW',qty:3,type:'IN',warehouse:'prisma',customer:'B'},{code:'RAW',qty:4,type:'IN',warehouse:'cerea',customer:'A'}]};const p=plan(ddt,c);assert.equal(p.ok,true);assert.deepEqual(p.movements.map(x=>[x.data.warehouse,x.data.customer,x.data.qty]),[['prisma','A',5],['prisma','B',3],['cerea','A',2]]);});
+test('assenza codice richiede scelta esplicita',()=>{const d={...ddt,rows:[...ddt.rows,{code:'',qty:1}]};assert.equal(plan(d,context).ok,false);assert.equal(plan(d,context,{skipNoCode:true}).ok,true);});
+test('completamento senza scarico rimane valido',()=>{const p=plan(ddt,context,{discharge:false});assert.equal(p.ok,true);assert.equal(p.autoDischarge,false);assert.deepEqual(p.movements,[]);});
+test('duplicati PF e quantità negative bloccano',()=>{assert.equal(plan(ddt,{...context,finishedProducts:[...context.finishedProducts,...context.finishedProducts]}).ok,false);assert.equal(plan({...ddt,rows:[{code:'PF',qty:-1}]},context).ok,false);});
+test('distinta PF non ammessa fra componenti',()=>{assert.equal(plan(ddt,{...context,finishedProducts:[{code:'PF',components:[{code:'PF',qty:1}]}]}).ok,false);});

@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {parseEasyfattXml} from '../services/ddt/legacy-parser.mjs';
+const doc=(rows,type='D')=>`<EasyfattDocuments><Documents><Document><DocumentType>${type}</DocumentType><Number>42</Number><Date>2026-12-04</Date><Warehouse>Produzione</Warehouse><Rows>${rows}</Rows></Document></Documents></EasyfattDocuments>`;
+test('identità storica, IVA, sconti e hash deterministico',()=>{const xml=doc('<Row><Code>A</Code><Description>Test</Description><Qty>2</Qty><Price>10</Price><Discounts>10%</Discounts><VatCode Perc="22">22</VatCode></Row>');const a=parseEasyfattXml(xml)[0];assert.equal(a.key,'42__2026-12-04');assert.equal(a.rows[0].vatPerc,22);assert.equal(a.rows[0].unitNet,9);assert.equal(a.rows[0].net,18);assert.equal(a.hash,parseEasyfattXml(xml)[0].hash);});
+test('note senza quantità escluse, merce senza codice preservata',()=>{const d=parseEasyfattXml(doc('<Row><Description>Nota</Description></Row><Row><Description>Merce</Description><Qty>3</Qty></Row>'))[0];assert.equal(d.rows.length,1);assert.equal(d.rows[0].code,'');});
+test('XML malformato e altri documenti',()=>{assert.throws(()=>parseEasyfattXml('<bad>'));assert.equal(parseEasyfattXml(doc('<Row><Qty>1</Qty></Row>','I')).length,0);});

@@ -1761,7 +1761,7 @@
   const LS_AUTO_DISCH = "hubinv_danea_auto_discharge"; // 1=on, 0=off (scarico su 'Completa')
   const LS_AUTO_MODE = "hubinv_danea_auto_mode"; // 1=auto, 0=manual (scarica automaticamente i DDT verdi)
   // Default endpoint (Cloud Run proxy). If you deploy a new service, update this.
-  const DEFAULT_XML_URL_BASE = "https://danea-xml-proxy-537555699968.europe-west8.run.app";
+  const DEFAULT_XML_URL_BASE = "https://hub-danea-source-537555699968.europe-west8.run.app";
 
   const S = {
     xmlUrl: "",
@@ -3563,7 +3563,10 @@ Disponibili: ${(tot).toLocaleString("it-IT")} (Cerea ${aC.toLocaleString("it-IT"
 
     try{
       // NOTE: CORS is handled by the proxy. We never send cookies.
-      const r = await fetch(url, { cache: "no-store", mode: "cors", credentials: "omit" });
+      const H = S.hub || getHub();
+      if (!H?.fb?.user) return;
+      const token = await H.fb.user.getIdToken();
+      const r = await fetch(url, { cache: "no-store", mode: "cors", credentials: "omit", headers: { Authorization: `Bearer ${token}` } });
       if (!r.ok) throw new Error("HTTP " + r.status);
       const body = await r.text();
       ingestXml(body, !!force);
@@ -3857,7 +3860,7 @@ function waitForHub(attempt){
     // restore prefs (hidden UI) — always auto-load XML when you enter
     try{
       const stored = String(localStorage.getItem(LS_URL) || "").trim();
-      const base = stored || DEFAULT_XML_URL_BASE;
+      const base = DEFAULT_XML_URL_BASE;
       S.xmlUrl = normalizeDaneaXmlUrl(base);
       try{ localStorage.setItem(LS_URL, S.xmlUrl); }catch(_){}
     }catch(_){}
