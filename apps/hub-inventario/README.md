@@ -27,15 +27,33 @@ La nuova sorgente `hub-danea-source` espone soltanto i DDT della copia Danea gi�
 
 Le giacenze Hub continuano a usare i listener Firestore esistenti. I DDT completati conservano le chiavi `numero__data`, le impronte del parser e tutti i riferimenti ai movimenti. Il parser economico è quello esistente, conservato per compatibilità.
 
-## Scarico automatico: distinguere i due livelli
+## Scarico automatico operativo
 
-Il percorso attuale di completamento/scarico dell'Hub è preservato, compreso il selettore AUTO/MANUALE locale. L'AUTO attuale richiede questa pagina aperta. Questo rilascio non lo trasforma in un servizio indipendente dal browser.
+Dal 4 dicembre 2026 il servizio `hub-ddt-automation` importa i DDT e scarica le giacenze anche con Hub chiuso. Lo scheduler controlla la copia cloud ogni 5 minuti; l'estrazione Danea resta in sola lettura ogni 30 minuti. Il ciclo cloud non avvia né modifica il gestionale.
 
-`services/ddt/planner.mjs`, `store.mjs` e `server.mjs` sono il nuovo motore in collaudo: **non è pubblicato né attivato**. Il piano puro è testato; la parte transazionale richiede ulteriori prove di integrazione. Il blocco `stockSafetyValidated` non va impostato a true: Write, Concamarise, Prisma ed Estrusore possono scrivere movimenti da una giacenza calcolata in precedenza. Una transazione del solo DDT non impedisce un successivo movimento manuale obsoleto. Serve un protocollo comune verificato prima dell'attivazione autonoma.
+La gestione dei movimenti è condivisa da Hub, Tabellone Write, Concamarise, Prisma ed Estrusore. Movimento, giacenza per magazzino/proprietario e revisione vengono confermati in una transazione unica. Le rettifiche assolute rifiutano una quantità diventata obsoleta; due scarichi contemporanei non possono consumare le stesse disponibilità. Le scritture sulle altre collezioni conservano il comportamento Firebase originale. Le schede aperte prima dell'aggiornamento devono essere ricaricate una volta.
 
-`source-server.mjs` e `source.mjs` sono invece il servizio di sola lettura. Usare `Dockerfile.source` soltanto per tale servizio. Il `Dockerfile` del motore non fa parte del rilascio operativo.
+La conferma DDT è idempotente e conserva gli identificativi e i riferimenti storici. Un completato modificato alla fonte, un movimento storico mancante, una distinta ambigua, una disponibilità insufficiente o una quantità che richiederebbe arrotondamenti producono una segnalazione: nessun ricalcolo automatico del pregresso. Lo stato è visibile nella sezione DDT. L'eventuale riapertura richiede un'azione esplicita e registra l'operazione; i riferimenti incompleti ne impediscono l'esecuzione.
+
+Il selettore AUTO/MANUALE comanda ora il servizio, per gli amministratori autorizzati. Se il servizio non risponde, il browser non esegue uno scarico alternativo. `stockSafetyValidated` è stato attivato soltanto dopo le prove transazionali e la riconciliazione delle 1.182 giacenze aggregate. Non disabilitare il protocollo o ripetere il cutover: `scripts/stock-cutover.mjs` è uno strumento operativo esplicito, non un componente della build UI.
+
+`source-server.mjs` e `Dockerfile.source` restano il servizio di sola lettura esistente. `server.mjs` e `Dockerfile` sono il servizio autonomo DDT. Entrambi leggono esclusivamente la copia già validata; non contengono credenziali Danea.
+
+## Collaudo del motore e delle scritture condivise
+
+- 29 prove su Firestore Emulator: concorrenza, retry, rettifiche obsolete, trasferimenti, produzione e annullamento atomici, permessi, cronologia, fonte superata e isolamento dei documenti da verificare.
+- 1 prova di passaggio: backup obbligatorio, blocco se i dati cambiano durante la preparazione, attivazione separata e verifica dello storico.
+- 83 regressioni applicative, 20 test del pacchetto e 65 controlli browser della nuova UI superati. I 65 controlli sono stati ripetuti anche con gestione DDT lato server.
+- Confronto su 29 documenti reali senza scritture: 26 piani identici; 3 distinte con frazioni vengono segnalate anziché arrotondate.
+- Prova reale: un DDT pendente ha creato esattamente gli 8 movimenti previsti. Un secondo ciclo ha creato zero movimenti e zero completati aggiuntivi. Tutti i 9.253 movimenti e i 1.576 completati precedenti sono rimasti identici; tutte le 1.182 giacenze sono riconciliate.
+
+I test dell'emulatore sono in `tests/stock-emulator`; richiedono un Firestore Emulator su `127.0.0.1:8871`, le dipendenze dichiarate in quella cartella e quelle del servizio. Usano soltanto dati sintetici e non richiedono credenziali live. Avviare emulatore e test nella stessa macchina/namespace. Non usare il database reale per le prove.
 
 ## Stato del rilascio del 4 dicembre 2026
+
+Automazione e protezione condivisa operative: Hosting `c780e934e229dcb0` (12 asset, 273 file estranei e configurazione preservati), regole `ed88c54b-bf9c-4275-8bdb-ab3825b63837`, Cloud Run `hub-ddt-automation-00002-z4t`. Backup privato verificato prima dell'attivazione. Controllo pianificato ogni 5 minuti. Le 33 segnalazioni storiche sono conservate per verifica; non rappresentano nuovi scarichi falliti. Nessun avviso al magazzino è stato inviato durante il collaudo.
+
+La correzione del cambio sezione è inclusa: la Home è nascosta quando una vista è aperta e non traspare durante le transizioni. Rilascio dedicato precedente `1cd8c08ef0df8bdd`.
 
 Interfaccia `ui-2026-12-04-r1` pubblicata nella versione Hosting `05d22fd40503f706`: 7 asset verificati, 275 file preservati byte per byte, configurazione e regole invariate. Build identica al bundle dello ZIP ricevuto; 20 test del pacchetto, 83 regressioni condivise e 65 controlli browser isolati superati. Riferimento: `VALIDAZIONE_UI.json`.
 

@@ -199,3 +199,17 @@ test('historical negative bins are preserved while a new load can improve them',
   const {db,api}=client();await api.setDoc(ref(db,'improve'),{...movement(1,'IN'),code:'NEGATIVE'});
   await assert.rejects(api.setDoc(ref(db,'worsen'),{...movement(1),code:'NEGATIVE'}),/insufficiente/);await assertBalances();
 });
+test('one ambiguous operation is flagged without starving other pending documents',async()=>{
+  const docs=[document('D1__2026-12-04'),document('D2__2026-12-04')];await workerSeed(docs);
+  const {digest}=await import('../../services/ddt/planner.mjs');const orphan=digest([docs[0].key,docs[0].xmlHash,'complete-v2',0]);await store.col('hubDdtOperations').doc(orphan).set({preserve:'original'});
+  const result=await synchronize(store,{}, {readSource:async()=>({body:Buffer.from('same'),meta:{sha256:'same',generation:'2',modifiedTime:new Date().toISOString()},snapshot:{}})});
+  assert.equal(result.completed,1);assert.equal(result.blocked,1);
+  assert.equal((await store.col('hubDdtState').doc(encodeURIComponent(docs[0].key)).get()).data().status,'review');
+  assert.equal((await store.col('daneaDdtCompleted').doc(encodeURIComponent(docs[1].key)).get()).exists,true);
+  assert.deepEqual((await store.col('hubDdtOperations').doc(orphan).get()).data(),{preserve:'original'});await assertBalances();
+});
+test('a previous export cannot replace the last verified source',async()=>{
+  await workerSeed();const before=(await store.configuration()).source;
+  await assert.rejects(synchronize(store,{}, {readSource:async()=>({body:Buffer.from('invalid older file'),meta:{sha256:'changed',generation:'2',modifiedTime:new Date(Date.parse(before.exportedAt)-60000).toISOString()},snapshot:{}})}),/precedente/);
+  assert.deepEqual((await store.configuration()).source,before);assert.equal((await store.col('daneaDdtCompleted').get()).size,0);await assertBalances();
+});
