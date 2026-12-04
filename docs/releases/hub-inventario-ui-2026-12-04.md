@@ -15,3 +15,7 @@ Il loader del test `stock-startup.test.cjs` ora ignora le query di versione quan
 L’accesso Google reale e gli scarichi sui dati di produzione non sono stati eseguiti durante questo collaudo. Il motore autonomo DDT resta inattivo; l’AUTO già esistente continua a richiedere la pagina aperta. Nessuna comunicazione a Matteo.
 
 Il rollback consiste nel rilasciare la precedente versione Hosting indicata, dopo verifica di eventuali pubblicazioni successive. Non eseguire un deploy completo del repository: contiene differenze preesistenti rispetto ad altre app live.
+
+## Correzione cambio sezioni
+
+Rimossa la dissolvenza delle viste principali; la Home viene nascosta mentre una sezione è attiva. Layout e logica dati invariati. 65 verifiche browser isolate superate, con ulteriori asserzioni di opacità piena della sezione e Home non visibile a ogni navigazione. Pubblicati solo HTML e CSS nella versione `1cd8c08ef0df8bdd`, precedente `05d22fd40503f706`: 280 file preservati, configurazione identica e contenuti pubblicati verificati.
