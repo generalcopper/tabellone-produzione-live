@@ -84,7 +84,13 @@ def public_bytes(path):
 baseline = current()
 assert baseline['version'] == manifest['expectedVersion'], 'Live version changed; review before publishing'
 before = file_map(baseline['version'])
-assert set(before) == set(manifest['files']), 'Live file set changed'
+save('hosting-baseline.json', {**baseline, 'files': before})
+missing = set(manifest['files']) - set(before)
+assert not missing, 'Reviewed live assets missing: ' + json.dumps(sorted(missing))
+# The editable ZIP excludes Hosting resources outside its 22 reviewed assets.
+# Carry every such live file forward by its original hash, never remove it.
+preserved_extra = sorted(set(before) - set(manifest['files']))
+print(json.dumps({'additionalLiveFilesPreserved': preserved_extra}), flush=True)
 compressed, after = {}, dict(before)
 raw_hashes = {}
 for path, checks in manifest['files'].items():
