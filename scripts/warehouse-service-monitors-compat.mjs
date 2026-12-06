@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 export const SERVICE_MONITOR_BASELINE='68d66d1382318419a98416fa8e8e474afc144ded752358768fee3779b9b3a310';
-export const SERVICE_MONITOR_MODULE='3930431ad6f1d499f8db6e05c446e2b5d142cafbe2852e812212c1049e40bd89';
+export const SERVICE_MONITOR_MODULE='2b4f3315bc606ee396b5252f0b03cb356ebf9c694a2c0793301f19b5d43acfa7';
 export const SERVICE_MONITOR_STYLE='42e8972d300c622bc054b60cc908257e8a5488960258ab5df127329e60c00074';
 export const serviceMonitorHead='import {createServiceMonitorDetails as __createServiceMonitorDetails, hasServiceMonitors as __hasServiceMonitors, serviceMonitorTitle as __serviceMonitorTitle} from "./warehouse-service-monitors.js?v='+SERVICE_MONITOR_MODULE+'";\n';
 export const serviceMonitorPatches=[

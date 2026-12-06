@@ -1,4 +1,4 @@
-import {createServiceMonitorDetails as __createServiceMonitorDetails, hasServiceMonitors as __hasServiceMonitors, serviceMonitorTitle as __serviceMonitorTitle} from "./warehouse-service-monitors.js?v=3930431ad6f1d499f8db6e05c446e2b5d142cafbe2852e812212c1049e40bd89";
+import {createServiceMonitorDetails as __createServiceMonitorDetails, hasServiceMonitors as __hasServiceMonitors, serviceMonitorTitle as __serviceMonitorTitle} from "./warehouse-service-monitors.js?v=2b4f3315bc606ee396b5252f0b03cb356ebf9c694a2c0793301f19b5d43acfa7";
 import {serviceDisplayState as __serviceDisplayState} from "./warehouse-operational-policy.js?v=e0f6d7157e274263e7b822b27ac653e6dee4c2946c51d6588663e713c9b44766";
 import {createAlarmControl as __createAlarmControl} from "./warehouse-alarm.js?v=416264043d95c9b07056318556dedeb256a0bfcffaa93b86d7281398b91ae63a";
 import {createUndergroundMonitor as __createUndergroundMonitor} from "./warehouse-underground.js?v=246b49628013e009246c87373dd85fa08e70a67dc77d9f7228a161d03d202168";

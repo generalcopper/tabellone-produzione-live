@@ -1,5 +1,9 @@
 // Presentation only: consume the existing authenticated service checks without extra reads.
 const DEFINITIONS={
+  generalcopper:[
+    {id:'danea',name:'Danea',short:'Danea',labels:['Danea · lettura'],maxAge:120000},
+    {id:'ddt',name:'Scarico DDT',short:'DDT',labels:['Hub · scarico automatico','Hub · documenti'],maxAge:120000}
+  ],
   picking:[
     {id:'whatsapp',name:'WhatsApp',short:'WA',labels:['NUC · WhatsApp Picking'],maxAge:420000},
     {id:'voice',name:'Voce NUC',short:'Voce',labels:['NUC · voce capannone'],maxAge:120000}

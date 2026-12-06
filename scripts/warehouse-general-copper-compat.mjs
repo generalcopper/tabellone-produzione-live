@@ -8,6 +8,6 @@ export function restoreGeneralCopperInventory(bundle) {
  assert.equal(bundle.split(reviewed).length,2,'General Copper validator duplicated');
  const original=bundle.replace(reviewed,previous);
  assert.equal(createHash('sha256').update(original).digest('hex'),
-  '2e36e889e1fc69e51942b12f43c893ffbaa8522c128248d5234315e52c2fbeb4','Dashboard changed beyond the authorized sixth device');
+  'e147bdce01a3e12718927536903f77a5ae1147600b9f74fc215e5d7dc0649e6e','Dashboard changed beyond the authorized sixth device');
  return original;
 }

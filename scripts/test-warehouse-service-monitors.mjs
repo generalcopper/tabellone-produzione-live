@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {serviceMonitors,hasServiceMonitors,serviceMonitorTitle,createServiceMonitorDetails} from '../public/minimal-originale/warehouse-assets/warehouse-service-monitors.js';
 import {restoreServiceMonitorBundle,SERVICE_MONITOR_BASELINE,SERVICE_MONITOR_MODULE,SERVICE_MONITOR_STYLE} from './warehouse-service-monitors-compat.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex'),now=Date.parse('2026-11-26T10:00:00Z'),iso=t=>new Date(t).toISOString();
-const labels={picking:['NUC · WhatsApp Picking','NUC · voce capannone'],bionee:['Folia · generatore locale'],lgtrading:['Centralino · Asterisk','Centralino · linea','Centralino · telefoni']};
+const labels={generalcopper:['Danea · lettura','Hub · scarico automatico','Hub · documenti'],picking:['NUC · WhatsApp Picking','NUC · voce capannone'],bionee:['Folia · generatore locale'],lgtrading:['Centralino · Asterisk','Centralino · linea','Centralino · telefoni']};
 const make=(id,state='ok')=>({id,name:id,state,checkedAt:iso(now-1000),expiresAt:iso(now+60000),checks:labels[id].map(label=>({label,state,detail:'Riscontro della fonte',checkedAt:iso(now-1000),sha256:'a'.repeat(64)})),sha256:'b'.repeat(64)});
 let cases=0;
 for(const id of Object.keys(labels)){
@@ -17,6 +17,7 @@ for(const id of Object.keys(labels)){
  }
 }
 for(const id of ['amazon','shopify','node-k7','gymory']){assert.equal(hasServiceMonitors({id}),false);assert.deepEqual(serviceMonitors({id},now),[]);cases++;}
+const gc=make('generalcopper');gc.checks[0].state='down';assert.deepEqual(serviceMonitors(gc,now).map(g=>g.state),['down','ok']);gc.checks[2].state='warn';assert.deepEqual(serviceMonitors(gc,now).map(g=>g.state),['down','warn']);gc.checks[1].checkedAt=iso(now-120000);gc.checks[2].state='ok';assert.equal(serviceMonitors(gc,now)[1].state,'unknown');const gcDuplicate=make('generalcopper');gcDuplicate.checks.push({...gcDuplicate.checks[0]});assert.equal(serviceMonitors(gcDuplicate,now)[0].state,'unknown');cases+=4;
 const picking=make('picking');picking.checks[0].state='warn';
 assert.deepEqual(serviceMonitors(picking,now).map(g=>g.state),['warn','ok']);
 assert.match(serviceMonitorTitle(picking,now),/WhatsApp: Attenzione.*Voce NUC: Operativo/);
