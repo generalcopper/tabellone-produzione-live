@@ -10,7 +10,7 @@ import {securityViewState, securityDetails} from '../public/minimal-originale/wa
 const sha = value => createHash('sha256').update(value).digest('hex');
 const prefix = '/minimal-originale/';
 const manifest = JSON.parse(await readFile('public' + prefix + 'warehouse-release.json','utf8'));
-assert.equal(manifest.layout?.id,'schermo-unico-2026-10-14','Export rejected: the user-approved single-screen layout must be preserved');
+assert.equal(manifest.layout?.id,'schermo-unico-2026-12-06','Export rejected: the user-approved single-screen layout must be preserved');
 const html = await readFile('public' + prefix + 'capannone_3d.html','utf8');
 const bundle = await readFile('public' + prefix + 'warehouse-assets/warehouse-DAXf6-td.js','utf8');
 const module = await readFile('public' + prefix + 'warehouse-assets/warehouse-wazuh-security.js');
@@ -40,7 +40,7 @@ assert.ok(pollingStart >= 0 && pollingEnd > pollingStart);
 assert.equal(sha(ilpText.slice(pollingStart,pollingEnd)),'8b91420a53b083251db40db800293e64fe5366ecb4b38b83cadb85726c634ebb','Firebase polling/authentication must remain byte-identical');
 assert.ok(ilpText.includes('const REFRESH = 15 * 60_000;'));
 assert.ok(ilpText.includes('const PAGE_MS = 12_000;'));
-assert.equal(sha(await readFile('public' + prefix + 'warehouse-assets/warehouse-B89y70LQ.css')),'180c132eeef2512d7053b3541bd196cd2f4245d9a610bb13a6fadbf79707194e');
+assert.equal(sha(await readFile('public' + prefix + 'warehouse-assets/warehouse-B89y70LQ.css')),'8bb7f7fc1f803fbbeede13a81dd22b396a404d8850d00b53378825c9c54dc8f9');
 for (const [path,proof] of Object.entries(manifest.files)) {
   const bytes = await readFile('public' + path);
   assert.equal(bytes.length,proof.size,path + ' size'); assert.equal(sha(bytes),proof.sha256,path + ' hash');

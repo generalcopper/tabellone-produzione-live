@@ -6,7 +6,7 @@ const REFRESH = 15 * 60_000;
 // Same page rotation as the other monitor lists (queues, FBA stock).
 const PAGE_MS = 12_000;
 // Single-screen mode: must stay identical to the query used by the warehouse bundle.
-const FIT = '(min-width: 1100px) and (min-height: 760px) and (min-aspect-ratio: 5/4)';
+const FIT = '(min-width: 1100px) and (min-height: 600px) and (min-aspect-ratio: 5/4)';
 const number = n => Number.isInteger(n) && n >= 0 ? new Intl.NumberFormat('it-IT').format(n) : '—';
 const day = now => new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/Rome',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
 const clock = value => Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('it-IT', {timeZone:'Europe/Rome',hour:'2-digit',minute:'2-digit'}).format(new Date(value)) : '—';
