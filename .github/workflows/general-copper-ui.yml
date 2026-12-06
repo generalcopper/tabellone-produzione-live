@@ -12,14 +12,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: general-copper-centro-operativo-hosting
-  cancel-in-progress: false
-
 jobs:
-  verify-and-publish:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 8
+    concurrency:
+      group: general-copper-centro-operativo-hosting
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -38,8 +37,17 @@ jobs:
         run: |
           npm install --no-save --package-lock=false playwright@1.58.2
           npx playwright install --with-deps chromium
-          node sites/general-copper-centro-operativo/tests/kiosk-browser.cjs
-          node sites/general-copper-centro-operativo/tests/kiosk-freshness.cjs
+          timeout 180s node sites/general-copper-centro-operativo/tests/kiosk-browser.cjs
+          timeout 60s node sites/general-copper-centro-operativo/tests/kiosk-freshness.cjs
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    concurrency:
+      group: general-copper-centro-operativo-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

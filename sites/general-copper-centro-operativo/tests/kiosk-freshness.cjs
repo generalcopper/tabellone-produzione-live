@@ -18,7 +18,10 @@ const updatedTitle='È disponibile una nuova copia Danea.';
  const passed=[];
  try{
   async function setup(){
-   const page=await browser.newPage({viewport:{width:1920,height:1080}});
+   // The separate kiosk-browser test covers real WebGL at three resolutions.
+   // Notice timing needs the real DOM and timers, without rendering thousands of simulated frames.
+   const page=await browser.newPage({viewport:{width:1920,height:1080},reducedMotion:'reduce'});
+   await page.route('**/avatar.js',route=>route.fulfill({contentType:'text/javascript',body:''}));
    const errors=[];page.on('pageerror',error=>errors.push(error.message));
    await page.clock.install({time:new Date('2026-12-06T19:00:00Z')});
    await page.goto('http://127.0.0.1:'+server.address().port+'/?display=1');
