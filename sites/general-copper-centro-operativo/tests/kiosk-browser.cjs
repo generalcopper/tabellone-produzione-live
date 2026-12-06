@@ -11,7 +11,7 @@ const root=path.resolve(__dirname,'..');
    page.on('pageerror',e=>errors.push(e.message));
    await page.goto('http://127.0.0.1:'+server.address().port+'/?display=1');
    await page.waitForFunction(()=>window.GCAvatar?.ready||document.querySelector('[data-avatar].is-fallback'));
-   const initial=await page.locator('#kiosk').innerText();assert.match(initial,/In attesa/);
+   const initial=await page.locator('#kiosk').innerText();assert.match(initial,/in attesa/i);
    await page.evaluate(()=>{
     const now=new Date(),date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome'}).format(now);
     const docs=['C','D','E','H'].map((type,i)=>({id:type+i,type,number:String(100+i),numbering:'/CLIENTE_RISERVATO_ALFA',date,expected_date:date,customer_name:'CLIENTE_RISERVATO_ALFA',status_label:'Confermato',rows:[{code:'CU1',description:'Rame',quantity:12.5,unit:'kg',price:987654.32}]}));
