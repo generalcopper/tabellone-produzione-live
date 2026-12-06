@@ -1,3 +1,4 @@
+import {restoreGeneralCopperGlobal,GLOBAL_MODULE} from './warehouse-general-copper-global-compat.mjs';
 import {restoreGeneralCopperInventory} from './warehouse-general-copper-compat.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -20,9 +21,10 @@ export const serviceMonitorPatches=[
   'className:`services`,title:`Servizi`,meta:e.length?i+` di `+e.length+` operativi · `+a:`In attesa della fonte`,children:[__serviceDetail&&(0,H.jsx)(ServiceMonitorDetails,{service:e.find(s=>s.id===__serviceDetail),now:t,onClose:()=>__setServiceDetail(null),onProof:n}),s.length>0',1]
 ];
 export function restoreServiceMonitorBundle(bundle){
- bundle=restoreGeneralCopperInventory(bundle);
+ const global=bundle.includes('ServiceMonitorDetails.General');
+ bundle=restoreGeneralCopperInventory(restoreGeneralCopperGlobal(bundle));
  if(!bundle.startsWith(serviceMonitorHead)){assert.ok(!bundle.includes('__createServiceMonitorDetails'),'Service monitor import altered');return bundle;}
- assert.equal(sha(readFileSync(new URL('../public/minimal-originale/warehouse-assets/warehouse-service-monitors.js',import.meta.url))),SERVICE_MONITOR_MODULE);
+ assert.equal(sha(readFileSync(new URL('../public/minimal-originale/warehouse-assets/warehouse-service-monitors.js',import.meta.url))),global?GLOBAL_MODULE:SERVICE_MONITOR_MODULE);
  assert.equal(sha(readFileSync(new URL('../public/minimal-originale/warehouse-assets/warehouse-service-monitors.css',import.meta.url))),SERVICE_MONITOR_STYLE);
  let original=bundle.slice(serviceMonitorHead.length);
  for(const [before,after,count] of [...serviceMonitorPatches].reverse()){

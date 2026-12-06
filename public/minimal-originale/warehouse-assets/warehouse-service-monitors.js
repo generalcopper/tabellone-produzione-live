@@ -5,7 +5,6 @@ const DEFINITIONS={
     {id:'voice',name:'Voce NUC',short:'Voce',labels:['NUC · voce capannone'],maxAge:120000}
   ],
   bionee:[{id:'folia',name:'Folia locale',short:'Folia',labels:['Folia · generatore locale'],maxAge:300000}],
-  lgtrading:[{id:'voip',name:'Centralino VoIP',short:'VoIP',labels:['Centralino · Asterisk','Centralino · linea','Centralino · telefoni'],maxAge:300000}]
 };
 export const stateLabel={ok:'Operativo',warn:'Attenzione',down:'Non disponibile',unknown:'Da verificare'};
 const timestamp=v=>typeof v==='string'?Date.parse(v):NaN;
@@ -62,5 +61,18 @@ export function createServiceMonitorDetails(React){
           other.map(c=>row({...c,state:observed(service?.checkedAt,now,360000)&&timestamp(service?.expiresAt)>now&&observed(c.checkedAt,now,360000)&&Object.hasOwn(stateLabel,c.state)?c.state:'unknown'}))),
         service&&h('footer',{className:'wsm-footer'},h('button',{type:'button',className:'link',onClick:()=>{onClose();onProof({title:service.name,value:service});}},'Riscontro tecnico'))));
   }
-  Details.Name=Name;return Details;
+  function General({service,now}){
+    const state=generalCopperState(service,now),label=state==='ok'?'Operativo':'Problema';
+    return h('div',{className:'service-tile tone-'+state,'data-global-service':'generalcopper',role:'status','aria-label':'General Copper NUC · '+label,style:{cursor:'default'}},
+      h('span',{className:'service-logo','aria-hidden':true},'GC'),h('b',null,'General Copper NUC'),
+      h('span',{className:'service-global-state',style:{fontSize:'var(--t-xs)',whiteSpace:'nowrap'}},label),h('i',{className:'dot','aria-hidden':true}));
+  }
+  Details.General=General;Details.Name=Name;return Details;
+}
+
+// The signed global aggregate is the sole source; legacy Danea-only data cannot certify it.
+export function generalCopperState(service,now=Date.now()){
+  const complete=service?.id==='generalcopper'&&/^[a-f0-9]{64}$/.test(service?.sourceSha256??'')&&Array.isArray(service?.checks)&&service.checks.length>=34;
+  return complete&&observed(service.checkedAt,now,90000)&&timestamp(service.expiresAt)>now&&
+    service.state==='ok'&&service.checks.every(c=>c.state==='ok')?'ok':'down';
 }

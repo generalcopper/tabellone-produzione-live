@@ -44,9 +44,9 @@ try{
    assert.equal(await page.locator('main.grid > .zone').count(),5);
    assert.equal(await page.locator('.zone-underground').count(),0);
    if(mode==='after'){
-    assert.equal(await page.locator('.wsm-tag').count(),4);
-    assert.deepEqual(await page.locator('.wsm-tag').allTextContents(), ['Folia','VoIP','WA','Voce']);
-    for(const [name,groups] of [['Picking',['WhatsApp','Voce NUC']],['Bionee',['Folia locale']],['LG Trading',['Centralino VoIP']]]){
+    assert.equal(await page.locator('.wsm-tag').count(),3);
+    assert.deepEqual(await page.locator('.wsm-tag').allTextContents(), ['Folia','WA','Voce']);
+    for(const [name,groups] of [['Picking',['WhatsApp','Voce NUC']],['Bionee',['Folia locale']]]){
      const button=page.locator('.service-tile,.service-row').filter({has:page.locator('.wsm-name',{hasText:name})});
      await button.focus();await page.keyboard.press('Enter');
      const dialog=page.locator('.wsm-dialog[open]');await dialog.waitFor();
@@ -68,4 +68,4 @@ try{
   measured[0].forEach((before,i)=>{const after=measured[1][i];assert.equal(before.class,after.class);for(const k of ['x','y','w','h'])assert.ok(Math.abs(before[k]-after[k])<.05,JSON.stringify({width,height,colorScheme,state,node:before.class,field:k,before:before[k],after:after[k]}));});comparisons++;
  }
 }finally{await browser.close();}
-console.log(JSON.stringify({passed:true,comparisons,originalZones:5,extraZones:0,priorElementGeometry:'identical',ultrawide:true,serviceTiles:'identical geometry',newMonitors:4,dialogs:'keyboard, freshness states, responsive, focus restore',liveCalls:0}));
+console.log(JSON.stringify({passed:true,comparisons,originalZones:5,extraZones:0,priorElementGeometry:'identical',ultrawide:true,serviceTiles:'identical geometry',newMonitors:3,dialogs:'keyboard, freshness states, responsive, focus restore',liveCalls:0}));
