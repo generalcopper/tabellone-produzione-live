@@ -7,11 +7,13 @@ import {OAuth2Client} from 'google-auth-library';
 import {HubStore} from './store.mjs';
 import {synchronize as runCycle} from './synchronize.mjs';
 import {PROTOCOL} from './stock-admin.mjs';
+import {installMonitor} from './monitor.mjs';
 const project=process.env.GC_PROJECT,bucketName=process.env.GC_BUCKET;
 initializeApp({projectId:project});const db=getFirestore(),store=new HubStore(db),storage=new Storage({projectId:project}),oauth=new OAuth2Client();
 const app=express();app.disable('x-powered-by');app.use(express.json({limit:'16kb'}));
 const origins=new Set([`https://${project}.firebaseapp.com`,`https://${project}.web.app`]);
 app.use((req,res,next)=>{res.set('Cache-Control','no-store').set('X-Content-Type-Options','nosniff');const origin=req.get('Origin');if(origin&&origins.has(origin))res.set('Access-Control-Allow-Origin',origin).set('Vary','Origin');if(req.method==='OPTIONS'){if(!origins.has(origin))return res.sendStatus(403);res.set('Access-Control-Allow-Headers','Authorization,Content-Type').set('Access-Control-Allow-Methods','GET,POST,OPTIONS');return res.sendStatus(204);}next();});
+installMonitor(app,{db,bucket:storage.bucket(bucketName),oauth,audience:process.env.GC_SERVICE_URL});
 app.get('/health',(_req,res)=>res.json({ok:true}));
 async function member(req){
   const token=(req.get('Authorization')||'').replace(/^Bearer /,'');if(!token)throw Error('unauthorized');
