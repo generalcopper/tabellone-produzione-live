@@ -1,0 +1,58 @@
+name: Publish General Copper NUC interface
+
+on:
+  push:
+    branches: [codex/general-copper-ui-20261206]
+    paths:
+      - 'sites/general-copper-centro-operativo/**'
+      - 'scripts/general-copper-ui-manifest.json'
+      - 'scripts/publish-general-copper-ui.py'
+      - '.github/workflows/general-copper-ui.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: general-copper-centro-operativo-hosting
+  cancel-in-progress: false
+
+jobs:
+  verify-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Verify preserved warehouse and Picking gates
+        run: |
+          node scripts/check-ordered-warehouse.mjs
+          node --test tests/picking-home.test.cjs tests/shared-stock-owner.test.cjs tests/location-assignment.test.cjs tests/picking-bionee.test.cjs tests/located-quantity.test.cjs tests/cerea-contract.test.cjs
+      - name: Verify NUC metrics and privacy
+        run: |
+          node --check sites/general-copper-centro-operativo/kiosk.js
+          node --check sites/general-copper-centro-operativo/avatar.js
+          node --test sites/general-copper-centro-operativo/tests/kiosk-privacy.cjs sites/general-copper-centro-operativo/tests/hub-metrics.cjs
+      - name: Verify interface in Chromium
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
+          node sites/general-copper-centro-operativo/tests/kiosk-browser.cjs
+          node sites/general-copper-centro-operativo/tests/kiosk-freshness.cjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install google-auth requests
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TABELLONE_PRODUZIONE_LIV_E313E }}
+      - name: Publish four authorized files against verified live release
+        run: python scripts/publish-general-copper-ui.py --publish
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: general-copper-ui-deployment-proof
+          path: deployment-proof/*.json
+          if-no-files-found: ignore
+          retention-days: 30
