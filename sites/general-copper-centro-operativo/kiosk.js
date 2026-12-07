@@ -2,7 +2,7 @@
    Un'unica schermata, senza comandi: il monitor non ha mouse né tastiera.
    A sinistra l'assistente (avatar 3D, avatar.js) che reagisce a ogni novità; a destra i suoi messaggi per il presidente;
    in basso gli indicatori. Movimenti da hub-metrics.js, ordini dalla copia validata di data.js:
-   nessuna rete, nessuna scrittura, nessun importo, nessun nominativo di clienti o fornitori. */
+   nessuna rete, nessuna scrittura, nessun importo, nessun nome di clienti, fornitori o prodotti. */
 (function () {
   'use strict';
   const D = window.GCData, K = window.GCKiosk, H = window.GCHub;
@@ -242,7 +242,7 @@
     return { rows, more: total != null && total > rows.length ? total - rows.length : 0 };
   }
   const MSG = {
-    welcome: () => ({ welcome: true, tone: 'info', icon: 'pulse', title: 'Ciao ' + PRESIDENTE + ', sono l’assistente del Centro operativo.', sub: 'Controllo carichi, scarichi DDT e spostamenti dal registro Hub.', react: { gesture: 'wake', expr: 'happy', hold: 2.4 } }),
+    welcome: () => ({ welcome: true, tone: 'info', icon: 'pulse', title: 'Ciao ' + PRESIDENTE + ', sono l’assistente del Centro operativo.', sub: 'Seguo ordini e documenti Danea, carichi, scarichi e spostamenti Hub.', react: { gesture: 'wake', expr: 'happy', hold: 2.4 } }),
     greet: m => ({ tone: 'good', icon: 'grid', title: greeting() + ', ' + PRESIDENTE + '.', sub: copyWhen(m) ? 'Ti riassumo la situazione dalla lettura Danea ' + copyWhen(m) + '.' : 'Ti riassumo la situazione dall’ultima lettura Danea disponibile.', react: { gesture: 'cheer', expr: 'happy', hold: 2.6 } }),
     orders: m => {
       const o = m.orders;
@@ -267,12 +267,12 @@
       if (d.today != null) {
         return {
           tone: d.today ? 'good' : 'info', icon: 'truck', tag: 'Spedizioni',
-          title: d.today === 0 ? 'Oggi non sono ancora partiti DDT.' : d.today === 1 ? 'Oggi è partito 1 DDT.' : 'Oggi sono partiti ' + fInt(d.today) + ' DDT.',
+          title: d.today === 0 ? 'Oggi non risultano DDT emessi.' : d.today === 1 ? 'Oggi risulta emesso 1 DDT.' : 'Oggi risultano emessi ' + fInt(d.today) + ' DDT.',
           sub: join([d.today && d.rowsToday != null ? fInt(d.rowsToday) + ' ' + pl(d.rowsToday, 'riga', 'righe') + ' di merce' : null, d.yesterday != null ? 'ieri ' + fInt(d.yesterday) : null, cmp]),
           bars, react: d.today ? { gesture: 'nod', expr: 'happy', hold: 2 } : { gesture: 'nod' }
         };
       }
-      return { tone: 'info', icon: 'truck', tag: 'Spedizioni', title: d.month != null ? 'A ' + d.monthLabel + ' sono partiti ' + fInt(d.month) + ' DDT.' : 'DDT del mese fuori dalla copertura della lettura.', sub: join(['La lettura non copre ancora la giornata di oggi', d.monthPrev != null ? d.monthPrevLabel + ' a pari data ' + fInt(d.monthPrev) : null]), bars, react: { gesture: 'nod' } };
+      return { tone: 'info', icon: 'truck', tag: 'Spedizioni', title: d.month != null ? 'A ' + d.monthLabel + ' risultano emessi ' + fInt(d.month) + ' DDT.' : 'DDT del mese fuori dalla copertura della lettura.', sub: join(['La lettura non copre ancora la giornata di oggi', d.monthPrev != null ? d.monthPrevLabel + ' a pari data ' + fInt(d.monthPrev) : null]), bars, react: { gesture: 'nod' } };
     },
     units: m => {
       const d = m.ddt, list = (d.unitsMonth || []).filter(u => u.qty);
@@ -294,7 +294,7 @@
       const st = m.stock;
       if (!st.available) return null;
       if (!st.under && !st.out && !st.uncoveredNet) return { tone: 'good', icon: 'box', tag: 'Magazzino', title: 'Nessun articolo sotto scorta.', sub: 'Nessun impegno scoperto secondo Danea.', react: { gesture: 'nod', expr: 'happy', hold: 2 } };
-      const r = rowsOf(st.critical.slice(0, 3), p => ({ t: p.description, s: p.code || '', r: p.available != null && p.available < 0 ? 'disp. ' + fQty(p.available) + (p.unit ? ' ' + String(p.unit).toLocaleLowerCase('it-IT') : '') : p.status, c: 'warn' }), st.criticalCount);
+      const r = rowsOf(st.critical.slice(0, 3), p => ({ t: 'Articolo da verificare', s: '', r: p.available != null && p.available < 0 ? 'disp. ' + fQty(p.available) + (p.unit ? ' ' + K.safeUnit(p.unit) : '') : p.status, c: 'warn' }), st.criticalCount);
       return {
         tone: st.out || st.uncoveredNet ? 'warn' : 'info', icon: 'box', tag: 'Magazzino',
         title: st.under ? fInt(st.under) + ' ' + pl(st.under, 'articolo sotto scorta.', 'articoli sotto scorta.') : fInt(st.out) + ' ' + pl(st.out, 'articolo esaurito.', 'articoli esauriti.'),
@@ -307,8 +307,8 @@
       if (!p.sold || !p.sold.length) return null;
       const top = p.sold[0], span = p.soldFrom && p.soldFrom > K.addDays(m.today, -(p.days - 1)) ? 'dal ' + dm(p.soldFrom) : 'negli ultimi ' + p.days + ' giorni';
       return {
-        tone: 'info', icon: 'chart', tag: 'Prodotti', title: 'In testa alle spedizioni: ' + top.name + '.', sub: 'Presente in ' + fInt(top.docs) + ' DDT ' + span + '.',
-        rows: p.sold.slice(0, 4).map(x => ({ t: x.name, s: fQty(x.qty) + ' ' + (x.unit || 'senza unità') + (x.otherUnits ? ' +' + x.otherUnits : ''), r: fInt(x.docs) + ' DDT' })), react: { gesture: 'nod' }
+        tone: 'info', icon: 'chart', tag: 'Prodotti', title: 'Riepilogo dei prodotti presenti nei DDT.', sub: 'Presente in ' + fInt(top.docs) + ' DDT ' + span + '.',
+        rows: p.sold.slice(0, 4).map(x => ({ t: 'Articolo', s: fQty(x.qty) + ' ' + K.safeUnit(x.unit) + (x.otherUnits ? ' +' + x.otherUnits : ''), r: fInt(x.docs) + ' DDT' })), react: { gesture: 'nod' }
       };
     },
     bought: m => {
@@ -316,8 +316,8 @@
       if (!p.bought || !p.bought.length) return null;
       const top = p.bought[0];
       return {
-        tone: 'info', icon: 'cart', tag: 'Prodotti', title: 'Il più ordinato ai fornitori: ' + top.name + '.', sub: 'In ' + fInt(top.docs) + ' ' + pl(top.docs, 'ordine fornitore', 'ordini fornitori') + ' negli ultimi ' + p.days + ' giorni.',
-        rows: p.bought.slice(0, 4).map(x => ({ t: x.name, s: fQty(x.qty) + ' ' + (x.unit || 'senza unità') + (x.otherUnits ? ' +' + x.otherUnits : ''), r: fInt(x.docs) + ' ' + pl(x.docs, 'ordine', 'ordini') })), react: { gesture: 'nod' }
+        tone: 'info', icon: 'cart', tag: 'Prodotti', title: 'Riepilogo dei prodotti ordinati ai fornitori.', sub: 'In ' + fInt(top.docs) + ' ' + pl(top.docs, 'ordine fornitore', 'ordini fornitori') + ' negli ultimi ' + p.days + ' giorni.',
+        rows: p.bought.slice(0, 4).map(x => ({ t: 'Articolo', s: fQty(x.qty) + ' ' + K.safeUnit(x.unit) + (x.otherUnits ? ' +' + x.otherUnits : ''), r: fInt(x.docs) + ' ' + pl(x.docs, 'ordine', 'ordini') })), react: { gesture: 'nod' }
       };
     },
     security: () => {
@@ -346,12 +346,21 @@
     const grave=['error','paused','stale'].includes(m.automation);
     return {hubAutomation:true,tone:ok?'info':grave?'down':'warn',icon:ok?'check':'alert',tag:'Scarico DDT',title:labels[m.automation],sub:join([m.counts.ddtPending===null?'Coda DDT in verifica':m.counts.ddtPending?fInt(m.counts.ddtPending)+' DDT da completare':'Nessun DDT in attesa di completamento',m.counts.ddtPendingAlerts?fInt(m.counts.ddtPendingAlerts)+' documenti in coda da verificare':null,m.counts.unmatchedTransferRows?fInt(m.counts.unmatchedTransferRows)+' righe di spostamento senza abbinamento certo':null]),react:{gesture:ok?'nod':'tilt'}};
   }
-  function hubMessage(op,removed=false) {
-    const warn=['review','blocked'].includes(op.status), base={hubKey:op.id,hubSignature:removed?'removed':op.signature,hubRemoved:removed,urgent:true,tone:warn?'warn':'good',icon:'box',tag:'Movimenti Hub',sub:join([dm(op.date),op.warehouses.join(' / ')]),react:{gesture:warn?'tilt':'nod'}};
-    if(removed)return Object.assign(base,{tone:'info',title:op.kind==='ddt'?'DDT '+op.number+': registrazione non più presente nell’Hub.':'Operazione non più presente nel registro Hub.'});
-    if(op.kind==='ddt')return Object.assign(base,{icon:'truck',title:'DDT '+op.number+': '+(op.completed&&warn?'completato; riferimenti storici da riconciliare.':({discharged:'scarico confermato.',acquired:'acquisito, in attesa dello scarico.',review:'scarico da verificare.',blocked:'scarico bloccato.','no-stock':'completato senza movimenti di magazzino.'}[op.status]||'stato da verificare.')),sub:join([dm(op.date),fInt(op.rowCount)+' righe effettive nell’Hub',op.missingReferences?fInt(op.missingReferences)+' riferimenti da verificare':null])});
-    if(op.kind==='transfer')return Object.assign(base,{icon:'out',title:warn?'Spostamento da verificare.':'Spostamento registrato.',sub:join([dm(op.date),(op.from||[]).join(' / ')+' → '+(op.to||[]).join(' / ')]),units:op.quantities.map(x=>({q:fQty(x.qty),u:x.unit}))});
-    return Object.assign(base,{title:op.kind==='production'?'Produzione registrata nell’Hub.':op.kind==='mirror'?'Aggiornamento estrusore collegato.':op.kind==='adjustment'?'Rettifica registrata nell’Hub.':op.direction==='IN'?'Carico registrato nell’Hub.':'Scarico registrato nell’Hub.',rows:op.articles.slice(0,2).map(t=>({t})),units:op.quantities.map(x=>({q:fQty(x.qty),u:x.unit}))});
+  function hubMessage(op,removed=false,change='added') {
+    const warn=['review','blocked'].includes(op.status), base={hubKey:op.id,hubSignature:removed?'removed':op.signature,hubRemoved:removed,hubChange:change,business:true,urgent:true,tone:warn?'warn':'good',icon:'box',tag:'Hub inventario',sub:join([dm(op.date),op.warehouses.join(' / ')]),react:{gesture:warn?'tilt':'nod'}};
+    const label=op.kind==='ddt'?'DDT '+op.number:({transfer:'Spostamento',production:'Produzione',mirror:'Aggiornamento estrusore',adjustment:'Rettifica'}[op.kind]||(op.direction==='IN'?'Carico':'Scarico'));
+    if(removed)return Object.assign(base,{tone:'info',title:label+': registrazione non più presente nell’Hub.',sub:dm(op.date)});
+    if(op.kind==='ddt') {
+      const state=op.completed&&warn?'completato; riferimenti storici da riconciliare.':op.workflowStatus==='reopened'?'riaperto, scarico da verificare.':op.status==='acquired'?({processing:'scarico in elaborazione.',ready:'pronto per lo scarico.',pending:'acquisito, in attesa dello scarico.'}[op.workflowStatus]||'acquisito nell’Hub, in attesa dello scarico.'):
+        ({discharged:'scarico confermato.',review:'scarico da verificare.',blocked:'scarico bloccato.','no-stock':'completato senza movimenti di magazzino.'}[op.status]||'stato da verificare.');
+      return Object.assign(base,{icon:'truck',title:'DDT '+op.number+': '+state,sub:join([dm(op.date),fInt(op.rowCount)+' righe effettive nell’Hub',op.missingReferences?fInt(op.missingReferences)+' riferimenti da verificare':null]),units:op.quantities.map(x=>({q:fQty(x.qty),u:K.safeUnit(x.unit)}))});
+    }
+    if(op.kind==='transfer')return Object.assign(base,{icon:'out',title:warn?'Spostamento da verificare.':change==='updated'?'Spostamento aggiornato nell’Hub.':'Spostamento registrato nell’Hub.',sub:join([dm(op.date),(op.from||[]).join(' / ')+' → '+(op.to||[]).join(' / ')]),units:op.quantities.map(x=>({q:fQty(x.qty),u:K.safeUnit(x.unit)}))});
+    const feminine=['production','adjustment'].includes(op.kind);
+    return Object.assign(base,{title:label+(change==='updated'?(feminine?' aggiornata nell’Hub.':' aggiornato nell’Hub.'):(feminine?' registrata nell’Hub.':' registrato nell’Hub.')),sub:join([base.sub,fInt(op.rowCount)+' '+pl(op.rowCount,'riga','righe')]),units:op.quantities.map(x=>({q:fQty(x.qty),u:K.safeUnit(x.unit)}))});
+  }
+  function overflowMessage(messages, source) {
+    return {business:true,urgent:true,tone:'info',icon:'pulse',tag:source,title:fInt(messages.length)+' altri aggiornamenti rilevati.',sub:'Riepilogo delle variazioni ricevute insieme.',rows:messages.slice(0,4).map(x=>({t:x.title,s:x.sub})),more:Math.max(0,messages.length-4),moreLabel:'aggiornamenti'};
   }
   function onHub(detail) {
     if(!detail)return;
@@ -363,8 +372,12 @@
     if(!prev){say(hubSummary());say(hubAutomation());}
     else {
       if(detail.reason!=='documents'&&S.hubState==='live'&&H){
-        const changes=H.diff(prev,S.hub).filter(e=>e.operation.status!=='acquired');
-        for(const e of changes.slice(0,8).reverse()){F.queue=F.queue.filter(m=>m.hubKey!==e.operation.id);say(hubMessage(e.operation,e.kind==='removed'));}
+        const previous=new Map(prev.operations.map(op=>[op.id,op]));
+        const changes=H.diff(prev,S.hub).filter(e=>e.operation.kind!=='ddt'||e.operation.inHub||previous.get(e.operation.id)?.inHub);
+        const messages=changes.map(e=>hubMessage(e.operation,e.kind==='removed'||(e.operation.kind==='ddt'&&!e.operation.inHub),e.kind));
+        for(const e of changes)F.queue=F.queue.filter(m=>m.hubKey!==e.operation.id);
+        const shown=messages.length>8?[...messages.slice(0,7),overflowMessage(messages.slice(7),'Hub inventario')]:messages;
+        sayAll(shown.reverse());
       }
       if(oldState!==S.hubState){F.queue=F.queue.filter(x=>!x.hubSummary);say(hubSummary());}
       if(prev.automation!==S.hub.automation||prev.counts.ddtPending!==S.hub.counts.ddtPending){F.queue=F.queue.filter(x=>!x.hubAutomation);say(hubAutomation());}
@@ -373,28 +386,33 @@
     render();if(!S.entered&&S.open)enter();
   }
 
-  /* Document updates are secondary. DDT, arrivals and stock are announced ONLY by Hub. */
-  function newsMessages(events, prevM, m) {
-    events=events.filter(e=>e.type==='C'||e.type==='E');
-    const out = [], by = { D: [], C: [], E: [], H: [] }, done = [], statusC = [], statusE = [], stock = [];
-    for (const e of events) {
-      if (e.kind === 'new' && by[e.type]) by[e.type].push(e.doc);
-      else if (e.kind === 'status' && e.type === 'C') (e.to === 'Concluso' ? done : statusC).push(e);
-      else if (e.kind === 'status' && e.type === 'E') statusE.push(e);
-      else if (e.kind === 'stock') stock.push(e.product);
+  /* A document issued in Danea is distinct from a confirmed Hub stock movement. */
+  function documentMessage(event) {
+    const d=event.doc, label=({C:'Ordine',D:'DDT',E:'Ordine fornitore',H:'Arrivo merce'})[event.type]+' '+d.number;
+    const msg={business:true,urgent:true,tone:'info',icon:event.type==='D'?'truck':event.type==='C'?'users':'document',tag:'Danea',react:{gesture:'nod'},
+      sub:join(['Documento del '+dm(d.date),fInt(d.rows)+' '+pl(d.rows,'riga','righe'),d.expected?'Consegna prevista '+dm(d.expected):null,d.status!=='Non indicato'?d.status:null]),
+      units:(d.quantities||[]).map(x=>({q:fQty(x.qty),u:K.safeUnit(x.unit)}))};
+    if(event.kind==='new') {
+      msg.title=({C:'Nuovo ordine aggiunto: ',D:'Nuovo DDT emesso: ',E:'Nuovo ordine fornitore: ',H:'Nuovo arrivo merce registrato: '})[event.type]+d.number+'.';
+      msg.tone='good';msg.react={gesture:'hop',expr:'happy',hold:2.4};
+    } else if(event.kind==='removed') {
+      msg.title=label+': non più presente nella lettura Danea.';
+      msg.sub='Ultimo riferimento disponibile del '+dm(d.date)+'.';delete msg.units;
+    } else if(event.kind==='status') {
+      msg.title=label+': stato «'+event.to+'».';msg.sub=join([msg.sub,'Prima «'+event.from+'»']);
+      if(event.to==='Concluso'){msg.tone='good';msg.react={gesture:'celebrate',expr:'happy',hold:2.4};}
+    } else {
+      msg.title=label+': documento aggiornato.';
+      msg.sub=join(['Modificati: '+event.fields.join(', '),msg.sub]);
     }
-    const lim = (list, map) => ({ rows: list.slice(0, 4).map(map), more: Math.max(0, list.length - 4) });
-    const n = by.D.length, c = by.C.length;
-    const summary = join([n ? n + ' ' + pl(n, 'nuovo DDT', 'nuovi DDT') : null, c ? c + ' ' + pl(c, 'nuovo ordine', 'nuovi ordini') : null, done.length ? done.length + ' ' + pl(done.length, 'ordine concluso', 'ordini conclusi') : null, by.E.length ? by.E.length + ' ' + pl(by.E.length, 'ordine fornitore', 'ordini fornitori') : null, by.H.length ? by.H.length + ' ' + pl(by.H.length, 'arrivo merce', 'arrivi merce') : null, stock.length ? stock.length + ' ' + pl(stock.length, 'articolo in allerta', 'articoli in allerta') : null]);
-    if(events.length)out.push({ tone: 'info', icon: 'pulse', tag: 'Ordini Danea', title: 'Nuova lettura ordini ' + (copyWhen(m) || '') + '.', sub: summary || 'Stati degli ordini aggiornati.', react: { gesture: 'listen' } });
-    if (n) out.push(Object.assign({ tone: 'party', icon: 'truck', tag: 'Novità', title: n === 1 ? 'Partito il DDT ' + by.D[0].number + '.' : 'Partiti ' + n + ' nuovi DDT.', sub: n === 1 ? join([by.D[0].rows + ' ' + pl(by.D[0].rows, 'riga', 'righe') + ' di merce', by.D[0].warehouse]) : 'Ecco gli ultimi registrati.', react: { gesture: 'cheer', expr: 'star', hold: 2.8 } }, n > 1 ? lim(by.D, x => ({ t: 'DDT ' + x.number, s: x.rows + ' ' + pl(x.rows, 'riga', 'righe'), r: dm(x.date) })) : {}));
-    if (c) out.push(Object.assign({ tone: 'good', icon: 'users', tag: 'Novità', title: c === 1 ? 'Nuovo ordine cliente ' + by.C[0].number + '.' : c + ' nuovi ordini clienti.', sub: c === 1 ? (by.C[0].expected ? 'Consegna prevista ' + dm(by.C[0].expected) + '.' : 'Senza data di consegna prevista.') : '', react: { gesture: 'hop', expr: 'happy', hold: 2.4 } }, c > 1 ? lim(by.C, x => ({ t: 'Ordine ' + x.number, s: x.expected ? 'consegna prevista ' + dm(x.expected) : 'senza data', r: dm(x.date) })) : {}));
-    if (done.length) out.push(Object.assign({ tone: 'party', icon: 'check', tag: 'Novità', title: done.length === 1 ? 'Ordine ' + done[0].doc.number + ' concluso.' : done.length + ' ordini clienti conclusi.', sub: done.length === 1 ? 'Stato Danea «Concluso».' : '', react: { gesture: 'celebrate', expr: 'star', hold: 3 } }, done.length > 1 ? lim(done, x => ({ t: 'Ordine ' + x.doc.number, s: 'prima «' + x.from + '»', r: 'Concluso', c: 'good' })) : {}));
-    if (statusC.length) out.push(Object.assign({ tone: 'info', icon: 'document', tag: 'Novità', title: statusC.length === 1 ? 'Ordine ' + statusC[0].doc.number + ': ora «' + statusC[0].to + '».' : statusC.length + ' ordini clienti hanno cambiato stato.', sub: statusC.length === 1 ? 'Prima «' + statusC[0].from + '».' : '', react: { gesture: 'nod' } }, statusC.length > 1 ? lim(statusC, x => ({ t: 'Ordine ' + x.doc.number, s: 'prima «' + x.from + '»', r: x.to })) : {}));
-    if (by.E.length) out.push(Object.assign({ tone: 'info', icon: 'in', tag: 'Novità', title: by.E.length === 1 ? 'Nuovo ordine fornitore ' + by.E[0].number + '.' : by.E.length + ' nuovi ordini fornitori.', sub: by.E.length === 1 ? (by.E[0].expected ? 'Consegna prevista ' + dm(by.E[0].expected) + '.' : 'Senza data di consegna prevista.') : '', react: { gesture: 'nod' } }, by.E.length > 1 ? lim(by.E, x => ({ t: 'Ordine fornitore ' + x.number, s: x.expected ? 'consegna prevista ' + dm(x.expected) : 'senza data', r: dm(x.date) })) : {}));
-    if (statusE.length) out.push(Object.assign({ tone: 'info', icon: 'in', tag: 'Novità', title: statusE.length === 1 ? 'Ordine fornitore ' + statusE[0].doc.number + ': ora «' + statusE[0].to + '».' : statusE.length + ' ordini fornitori hanno cambiato stato.', sub: statusE.length === 1 ? 'Prima «' + statusE[0].from + '».' : '', react: { gesture: 'nod' } }, statusE.length > 1 ? lim(statusE, x => ({ t: 'Ordine fornitore ' + x.doc.number, s: 'prima «' + x.from + '»', r: x.to })) : {}));
-    if (by.H.length) out.push(Object.assign({ tone: 'good', icon: 'in', tag: 'Novità', title: by.H.length === 1 ? 'Registrato l’arrivo merce ' + by.H[0].number + '.' : by.H.length + ' nuovi arrivi merce.', sub: '', react: { gesture: 'cheer', expr: 'happy', hold: 2.2 } }, by.H.length > 1 ? lim(by.H, x => ({ t: 'Arrivo ' + x.number, s: x.rows + ' ' + pl(x.rows, 'riga', 'righe'), r: dm(x.date) })) : {}));
-    if (stock.length) out.push(Object.assign({ tone: 'warn', icon: 'alert', tag: 'Magazzino', title: stock.length === 1 ? (stock[0].description || stock[0].code || 'Un articolo') + ': ora «' + stock[0].status + '».' : stock.length + ' articoli entrati in allerta scorte.', sub: 'Stato scorte di Danea.', react: { gesture: 'tilt', expr: 'worried', hold: 3 }, attention: 240 }, stock.length > 1 ? lim(stock, x => ({ t: x.description || x.code || 'Articolo', s: x.code || '', r: x.status, c: 'warn' })) : {}));
+    return msg;
+  }
+  function newsMessages(events, prevM, m) {
+    const out=[], documents=events.filter(e=>['C','D','E','H'].includes(e.type)), stock=events.filter(e=>e.kind==='stock');
+    const messages=documents.map(documentMessage);
+    if(messages.length>8)out.push(...messages.slice(0,7),overflowMessage(messages.slice(7),'Danea'));
+    else out.push(...messages);
+    if(stock.length)out.push({business:true,tone:'warn',icon:'alert',tag:'Scorte Danea',title:fInt(stock.length)+' '+pl(stock.length,'articolo entrato','articoli entrati')+' in allerta scorte.',sub:'Nominativi e prodotti non vengono mostrati sul monitor.',react:{gesture:'tilt'},attention:240});
     /* Indicatori che cambiano verso: ritardi e scorte. */
     if (prevM && prevM.today === m.today) {
       const trend = (key, label, up, down) => {
@@ -443,7 +461,7 @@
       if (msg.securityMessage) msg = MSG.security();
       if (msg.hubSummary) msg=hubSummary();
       if (msg.hubAutomation) msg=hubAutomation();
-      if (msg&&msg.hubKey) { const op=S.hubById.get(msg.hubKey);if(op)msg=hubMessage(op);else if(!msg.hubRemoved)msg=null; }
+      if (msg&&msg.hubKey) { const op=S.hubById.get(msg.hubKey);if(op&&(op.kind!=='ddt'||op.inHub))msg=hubMessage(op,false,msg.hubChange);else if(!msg.hubRemoved)msg=null; }
       if (msg&&msg.hubKey) {if(F.hubShown.get(msg.hubKey)===msg.hubSignature)msg=null;else{F.hubShown.set(msg.hubKey,msg.hubSignature);if(F.hubShown.size>1000)F.hubShown.delete(F.hubShown.keys().next().value);}}
       if (msg&&msg.hubKey)for(const old of $$('[data-hub-key]'))if(old.dataset.hubKey===msg.hubKey)old.remove();
       if (msg&&!(msg.welcome && (S.snap||S.hub))) { thread.append(bubble(msg)); beam(msg.tone); }
@@ -659,7 +677,7 @@
     if (prevSnap && S.m) {
       const events = K.diff(prevSnap, snapshot);
       if (wasStale && !stale(S.m)) say(MSG.resumed(S.m));
-      sayAll(newsMessages(events, prevM, S.m));
+      sayAll(newsMessages(events, prevM, S.m).reverse());
     }
   }
   function sweep() { const o = $('[data-orbit]'); o.classList.remove('is-beat'); void o.offsetWidth; o.classList.add('is-beat'); }

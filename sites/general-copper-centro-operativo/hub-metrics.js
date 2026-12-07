@@ -1,7 +1,7 @@
 /* General Copper: read-only projection of the existing Hub ledgers.
    A DDT is identified once by its Hub key; quantities come ONLY from Hub rows.
    Internal projected rows may hold transfer matching keys. The returned model
-   never includes customer/supplier names, free notes, prices or financial data. */
+   never includes customer/supplier/product names, free notes, prices or financial data. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -65,21 +65,26 @@
   }
   const rowsFrom = v => v instanceof Map ? [...v.values()] : Array.isArray(v) ? v : [];
   const unique = values => [...new Set(values)];
+  // Change detection only, not a security or authentication primitive.
+  function fingerprint(value) { const str = JSON.stringify(value); let a = 2166136261, b = 3335557771; for (let i=0;i<str.length;i++) { a=Math.imul(a^str.charCodeAt(i),16777619); b=Math.imul(b^str.charCodeAt(i),2246822519); } return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0'); }
+  const publicNumber = value => (String(value || '').match(/^\s*(\d+(?:[\/.\-]\d+)*)/) || [null, '—'])[1];
+  const publicUnit = value => ['kg','g','t','l','ml','pz','m','mt','mq','mc','m2','m3'].includes(value) ? value : 'unità non indicata';
   function quantities(rows, predicate = () => true) {
     const totals = new Map();
     for (const r of rows) if (r.valid && r.qty > 0 && predicate(r)) totals.set(r.unit, (totals.get(r.unit) || 0) + r.qty);
-    return [...totals].sort(([a], [b]) => a.localeCompare(b)).map(([unit, qty]) => ({ unit, qty: Math.round(qty * 1e6) / 1e6 }));
+    return [...totals].sort(([a], [b]) => a.localeCompare(b)).map(([unit, qty]) => ({ unit: publicUnit(unit), qty: Math.round(qty * 1e6) / 1e6 }));
   }
   function operation(id, kind, rows, extra = {}) {
     rows = [...new Map(rows.map(r => [r.id, r])).values()];
     return Object.assign({ id, kind, date: rows.map(r => r.date).filter(Boolean).sort().at(-1) || null,
       at: rows.map(r => r.at).filter(Boolean).sort().at(-1) || null, status: 'recorded',
       rowCount: rows.filter(r => r.valid && r.qty > 0).length, recordCount: rows.length, warehouses: unique(rows.map(r => r.warehouse)),
-      articles: unique(rows.map(r => r.item)).slice(0, 3), quantities: quantities(rows),
+      articleCount: unique(rows.map(r => r.code || r.item)).length, quantities: quantities(rows),
+      contentSignature: fingerprint(rows.map(r => [r.id,r.type,r.qty,r.unit,r.code,r.item,r.date,r.warehouse,r.from,r.to]).sort((a,b)=>a[0].localeCompare(b[0]))),
       invalidRows: rows.filter(r => !r.valid).length }, extra);
   }
   function signature(op) {
-    return JSON.stringify([op.kind, op.status, op.date, op.rowCount, op.quantities, op.warehouses, op.articles, op.missingReferences, op.invalidRows, op.completed, op.pending]);
+    return JSON.stringify([op.kind, op.status, op.date, op.rowCount, op.quantities, op.warehouses, op.contentSignature, op.missingReferences, op.invalidRows, op.completed, op.pending, op.inHub, op.workflowStatus]);
   }
   function build(input, danea, now = Date.now()) {
     const today = dateAt(now), month = today.slice(0, 7);
@@ -124,7 +129,9 @@
       else if (conflict || missingReferences || movementRows.some(r => !r.valid) || unreferenced || d.states.some(s => ['review', 'reopened', 'unknown'].includes(s.status))) status = 'review';
       else if (references.length && movementRows.some(r => r.qty > 0) && d.completions.every(c => c.autoDischarge)) status = 'discharged';
       else if (d.completions.length) status = movementRows.some(r => r.qty > 0) ? 'review' : 'no-stock';
-      const op = operation('ddt:' + d.key, 'ddt', movementRows, { number: d.number, date: d.date, status, missingReferences, unreferenced, completed: completedKeys.has(d.key), pending: pendingKeys.has(d.key),
+      const latestState = d.states.slice().sort((a,b)=>(b.at||'').localeCompare(a.at||''))[0];
+      const op = operation('ddt:' + fingerprint(d.key), 'ddt', movementRows, { number: publicNumber(d.number), date: d.date, status, missingReferences, unreferenced, completed: completedKeys.has(d.key), pending: pendingKeys.has(d.key),
+        inHub: cachedKeys.has(d.key) || d.completions.length > 0 || d.states.length > 0 || movementRows.length > 0, workflowStatus: latestState?.status || null,
         at: [...movementRows.map(r => r.at), ...d.completions.map(c => c.at)].filter(Boolean).sort().at(-1) || null });
       operations.push(op);
     }

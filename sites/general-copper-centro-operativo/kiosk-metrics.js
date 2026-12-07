@@ -22,6 +22,10 @@
   const round3 = v => Math.round(v * 1000) / 1000;
   const name = v => (v && String(v).trim()) || 'Non indicato';
   const unitOf = u => String(u || '').trim().toLocaleLowerCase('it-IT');
+  const documentTypes = new Set(['C', 'D', 'E', 'H']);
+  const safeStatus = value => ['Da confermare', 'Confermato', 'Parz. concluso', 'Concluso', 'Annullato'].includes(value) ? value : 'Non indicato';
+  const safeNumber = value => (String(value || '').match(/^\s*(\d+(?:[\/.\-]\d+)*)/) || [null, '—'])[1];
+  const safeUnit = value => ({ kg: 'kg', g: 'g', gr: 'g', t: 't', ton: 't', l: 'l', lt: 'l', litri: 'l', ml: 'ml', pz: 'pz', pezzi: 'pz', nr: 'pz', n: 'pz', m: 'm', mt: 'm', mq: 'm²', m2: 'm²', mc: 'm³', m3: 'm³' })[unitOf(value)] || 'unità non indicata';
 
   function isoWeek(key) {
     const d = new Date(t(key));
@@ -56,8 +60,9 @@
     const rawNumber = String(d.number || '') + (d.numbering || '');
     // Alcuni archivi usano il nominativo come suffisso della numerazione.
     // Il monitor conserva soltanto il riferimento numerico iniziale.
-    const numericReference = rawNumber.match(/^\s*(\d+(?:[\/.\-]\d+)*)/);
-    return { id: d.id, type: d.type, number: numericReference ? numericReference[1] : '—', date: d.date, expected: d.expected_date, status: d.status_label || '', warehouse: d.warehouse || '', rows: d.rows.length };
+    const units = new Map(); addUnits(units, d.rows || []);
+    return { id: d.id, type: d.type, number: safeNumber(rawNumber), date: d.date, expected: d.expected_date, status: safeStatus(d.status_label), rows: (d.rows || []).length,
+      quantities: unitList(units).map(x => ({ qty: x.qty, unit: safeUnit(x.unit) })) };
   }
 
   function compute(snapshot, now = new Date()) {
@@ -349,24 +354,52 @@
   /* Confronto fra due copie: eventi reali rilevati al cambio di versione. */
   function diff(prev, next) {
     if (!prev || !next) return [];
-    const before = new Map(prev.documents.map(d => [d.id, d]));
-    const events = [];
-    const created = [];
+    // An older copy is not a new business action. Expanding/narrowing export
+    // coverage must not turn historical records into additions/deletions.
+    if (prev.source_modified_at && next.source_modified_at && Date.parse(next.source_modified_at) < Date.parse(prev.source_modified_at)) return [];
+    const covered = (snapshot, doc) => {
+      if (snapshot.coverage?.source !== 'verified_danea_exports') return true;
+      const period = snapshot.coverage[doc.type === 'D' ? 'ddt_period' : 'sales_period'];
+      return !!period && doc.date >= period.from && doc.date <= period.to;
+    };
+    const before = new Map(prev.documents.map(d => [d.id, d])), afterIds = new Set(next.documents.map(d => d.id));
+    const events = [], seen = new Set();
+    // Reader IDs include date and warehouse. Only an unambiguous document
+    // reference can connect a correction to its earlier version.
+    const identity = d => JSON.stringify([d.type, d.number, d.numbering || '', String(d.date || '').slice(0, 4)]);
+    const group = list => { const map = new Map(); for (const d of list) { const k = identity(d); map.set(k, [...(map.get(k) || []), d]); } return map; };
+    const oldKeys = group(prev.documents), newKeys = group(next.documents);
+    const changed = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
     for (const d of next.documents) {
-      const old = before.get(d.id);
-      if (!old) { if (['C', 'D', 'E', 'H'].includes(d.type)) created.push(d); continue; }
-      if ((d.type === 'C' || d.type === 'E') && old.status_label !== d.status_label && d.status_label) events.push({ kind: 'status', type: d.type, doc: docRow(d), from: old.status_label || 'non indicato', to: d.status_label });
+      if (!documentTypes.has(d.type)) continue;
+      const k = identity(d), candidates = oldKeys.get(k) || [];
+      const old = before.get(d.id) || (candidates.length === 1 && newKeys.get(k)?.length === 1 ? candidates[0] : null);
+      if (!old) {
+        const afterPreviousCopy = prev.source_modified_at && d.date > D.dateKey(new Date(prev.source_modified_at));
+        if ((covered(prev, d) || afterPreviousCopy) && covered(next, d)) events.push({ kind: 'new', type: d.type, doc: docRow(d) });
+        continue;
+      }
+      seen.add(old.id);
+      const fields = [];
+      if (changed(old.status_label, d.status_label)) fields.push('stato');
+      if (changed(old.expected_date, d.expected_date)) fields.push('consegna prevista');
+      if (changed(old.date, d.date)) fields.push('data documento');
+      if (changed(old.number, d.number) || changed(old.numbering, d.numbering)) fields.push('riferimento documento');
+      if (changed(old.warehouse, d.warehouse)) fields.push('magazzino');
+      if (changed((old.rows || []).map(r => [r.code, r.description, r.quantity, r.unit]), (d.rows || []).map(r => [r.code, r.description, r.quantity, r.unit]))) fields.push('righe e quantità');
+      if (changed([old.customer_code, old.customer_name, old.comment, old.agent, old.payment_method], [d.customer_code, d.customer_name, d.comment, d.agent, d.payment_method])) fields.push('dettagli documento');
+      if (fields.length) events.push({ kind: fields.length === 1 && fields[0] === 'stato' ? 'status' : 'updated', type: d.type, doc: docRow(d), fields, from: safeStatus(old.status_label), to: safeStatus(d.status_label) });
     }
-    for (const d of created) events.push({ kind: 'new', type: d.type, doc: docRow(d) });
+    for (const d of prev.documents) if (documentTypes.has(d.type) && !seen.has(d.id) && !afterIds.has(d.id) && covered(next, d) && covered(prev, d)) events.push({ kind: 'removed', type: d.type, doc: docRow(d) });
     const oldP = new Map((prev.products || []).map(p => [p.id, p]));
     for (const p of next.products || []) {
       const o = oldP.get(p.id);
-      if (o && p.managed && o.stock_status !== p.stock_status && (p.stock_status === OUT || UNDER.includes(p.stock_status))) events.push({ kind: 'stock', product: { code: p.code, description: p.description, status: p.stock_status } });
+      if (o && p.managed && o.stock_status !== p.stock_status && (p.stock_status === OUT || UNDER.includes(p.stock_status))) events.push({ kind: 'stock', product: { status: p.stock_status } });
     }
     return events;
   }
 
-  const api = Object.freeze({ compute, diff, OPEN, UNDER, addDays, diffDays, isoWeek, MONTHS, MONTHS_LONG });
+  const api = Object.freeze({ compute, diff, safeNumber, safeUnit, safeStatus, OPEN, UNDER, addDays, diffDays, isoWeek, MONTHS, MONTHS_LONG });
   root.GCKiosk = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

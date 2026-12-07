@@ -21,7 +21,7 @@ SITE = 'general-copper-centro-operativo'
 API = 'https://firebasehosting.googleapis.com/v1beta1/'
 ORIGIN = 'https://' + SITE + '.web.app'
 PROJECT = 'tabellone-produzione-liv-e313e'
-ALLOWED = {'kiosk.js', 'kiosk.css', 'avatar.js', 'assets/avatar-general-copper.png'}
+ALLOWED = {'kiosk.js', 'kiosk-metrics.js', 'hub-metrics.js'}
 manifest = json.loads((ROOT / 'general-copper-ui-manifest.json').read_text())
 assert manifest['site'] == SITE
 EXPECTED = {p[1:] for p, item in manifest['files'].items() if item['baseline_sha256'] != item['candidate_sha256']}
@@ -136,7 +136,7 @@ try:
     assert current() == baseline, 'Concurrent release detected; candidate kept unactivated'
     proof['state'] = 'releasing'
     save('hosting-deploy-proof.json', proof)
-    release = call('sites/' + SITE + '/releases?' + urllib.parse.urlencode({'versionName': name}), 'POST', {'message': 'Interfaccia NUC aggiornata e avvisi Danea basati sulla freschezza della copia; scarto avvisi superati.'})
+    release = call('sites/' + SITE + '/releases?' + urllib.parse.urlencode({'versionName': name}), 'POST', {'message': 'Messaggi operativi General Copper: nuovi documenti, aggiornamenti ordini e azioni Hub, senza nomi di clienti o prodotti.'})
     proof['release'] = release['name']
     proof['releaseTime'] = release['releaseTime']
     proof['state'] = 'published'
