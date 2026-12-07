@@ -1,18 +1,23 @@
 """Publish three verified worker modules from the exact live image. No product policies or inventory writes."""
-import copy,datetime,hashlib,json,os,pathlib,subprocess,tempfile,time,urllib.request,urllib.error
-import google.auth
-from google.auth.transport.requests import Request
+import base64,copy,datetime,hashlib,json,os,pathlib,subprocess,tempfile,time,urllib.request,urllib.error
 PROJECT='tabellone-produzione-liv-e313e';REGION='europe-west8';SERVICE='hub-ddt-automation'
 BASE_IMAGE='europe-west8-docker.pkg.dev/'+PROJECT+'/cloud-run-source-deploy/'+SERVICE+'@sha256:d999892cf346cf9b27b4b69e42ce675f641eeb7ce62b2f774d10f31db43dd367'
 BASE_REV='hub-ddt-automation-00003-q7v';NAME=f'projects/{PROJECT}/locations/{REGION}/services/{SERVICE}'
 API='https://run.googleapis.com/v2/';OUT=pathlib.Path('ddt-live-proof');OUT.mkdir(exist_ok=True)
-c,_=google.auth.default(scopes=['https://www.googleapis.com/auth/cloud-platform'])
+ROOT=pathlib.Path(__file__).resolve().parent
+GCLOUD=['/opt/homebrew/bin/gcloud','--account=ludovicogiarola@gmail.com','--project='+PROJECT]
+_token=None;_token_time=0
 def call(path,method='GET',data=None):
- c.refresh(Request());headers={'Authorization':'Bearer '+c.token};body=None
+ global _token,_token_time
+ if not _token or time.monotonic()-_token_time>120:
+  _token=subprocess.check_output(GCLOUD+['auth','print-access-token'],text=True).strip();_token_time=time.monotonic()
+ headers={'Authorization':'Bearer '+_token};body=None
  if data is not None:headers['Content-Type']='application/json';body=json.dumps(data).encode()
  try:
-  with urllib.request.urlopen(urllib.request.Request(API+path,method=method,data=body,headers=headers),timeout=45) as r:return json.load(r)
- except urllib.error.HTTPError as e:raise RuntimeError('Cloud Run HTTP '+str(e.code))from None
+  with urllib.request.urlopen(urllib.request.Request(path if path.startswith('https://')else API+path,method=method,data=body,headers=headers),timeout=45) as r:return json.load(r)
+ except urllib.error.HTTPError as e:
+  detail=json.loads(e.read()).get('error',{}).get('message','')
+  raise RuntimeError('Cloud API HTTP '+str(e.code)+': '+str(detail)[:1500])from None
 
 def same_config(a,b):
  x=copy.deepcopy(a['template']);y=copy.deepcopy(b['template']);
@@ -37,15 +42,31 @@ before=call(NAME);assert before['latestReadyRevision'].endswith('/'+BASE_REV),'L
 r=call(before['latestReadyRevision']);assert r['containers'][0]['image']==BASE_IMAGE
 assert len(before['template']['containers'])==1
 baseline_traffic=before.get('trafficStatuses',[]);assert sum(t.get('percent',0)for t in baseline_traffic if t.get('revision')==BASE_REV)==100
-sha=os.environ['GITHUB_SHA'];suffix='recover-'+sha[:10];revision=SERVICE+'-'+suffix
+sha=os.environ['DDT_SOURCE_SHA'];suffix='recover-'+sha[:10];revision=SERVICE+'-'+suffix
 repo=BASE_IMAGE.split('@')[0];tag=repo+':'+suffix
-run(['gcloud','auth','configure-docker','europe-west8-docker.pkg.dev','--quiet'])
-with tempfile.TemporaryDirectory() as tmp:
- root=pathlib.Path(tmp)
- for name in ['planner.mjs','store.mjs','consumption-policy.mjs']:(root/name).write_bytes((pathlib.Path('services/hub-ddt-automation')/name).read_bytes())
- (root/'Dockerfile').write_text('FROM '+BASE_IMAGE+'\nCOPY planner.mjs store.mjs consumption-policy.mjs /app/\n')
- run(['docker','build','--quiet','--tag',tag,tmp]);run(['docker','push',tag])
-image=json.loads(run(['docker','inspect','--format','{{json .RepoDigests}}',tag]))[0]
+SOURCE=pathlib.Path(os.environ.get('DDT_SOURCE_DIR',ROOT.parent/'services'/'hub-ddt-automation'))
+files={name:(SOURCE/name).read_bytes() for name in ['planner.mjs','store.mjs','consumption-policy.mjs']}
+expected={'planner.mjs':'c3b4c1d979c2c9dfba444463ebf8b1e81347e10b8bc8e791e86e5cb816fc3747','store.mjs':'858398622250d4ed520cb4d611208a7409a2ae968f4bc132fac7a5d298a8c892','consumption-policy.mjs':'7308341298ec2097e34da1c34e1788dc40b930c43864cc4859638a45318202ab'}
+assert {name:hashlib.sha256(body).hexdigest()for name,body in files.items()}==expected,'Source differs from tested candidate'
+files['Dockerfile']=('FROM '+BASE_IMAGE+'\nCOPY planner.mjs store.mjs consumption-policy.mjs /app/\n').encode()
+steps=[]
+for name,body in files.items():
+ encoded=base64.b64encode(body).decode()
+ for offset in range(0,len(encoded),6000):
+  command="set -euo pipefail\nprintf '%s' '"+encoded[offset:offset+6000]+"' | base64 -d "+('>'if offset==0 else '>>')+' '+name
+  steps.append({'name':'gcr.io/cloud-builders/docker','entrypoint':'bash','args':['-c',command]})
+steps.append({'name':'gcr.io/cloud-builders/docker','args':['build','--tag',tag,'.']})
+build_api=f'https://cloudbuild.googleapis.com/v1/projects/{PROJECT}/locations/{REGION}/builds'
+config={'steps':steps,'images':[tag],'serviceAccount':f'projects/{PROJECT}/serviceAccounts/537555699968-compute@developer.gserviceaccount.com','options':{'logging':'CLOUD_LOGGING_ONLY'},'timeout':'600s'}
+build_op=call(build_api,'POST',config);build_id=build_op['metadata']['build']['id'];print(json.dumps({'buildId':build_id,'status':'submitted'}),flush=True)
+(OUT/'build.json').write_text(json.dumps({'buildId':build_id,'sha':sha}))
+for _ in range(60):
+ build=call(build_api+'/'+build_id)
+ if build['status']=='SUCCESS':break
+ if build['status'] in ['FAILURE','INTERNAL_ERROR','TIMEOUT','CANCELLED','EXPIRED']:raise RuntimeError('Cloud Build '+build['status'])
+ time.sleep(10)
+else:raise RuntimeError('Cloud Build is still running; inspect before retrying')
+image=repo+'@'+build['results']['images'][0]['digest'];print(json.dumps({'builtImage':image}),flush=True)
 latest=call(NAME);assert latest['etag']==before['etag'],'Concurrent service change; activation stopped'
 containers=copy.deepcopy(before['template']['containers']);containers[0]['image']=image
 oldtraffic=[{'type':'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION','revision':BASE_REV,'percent':100}]
