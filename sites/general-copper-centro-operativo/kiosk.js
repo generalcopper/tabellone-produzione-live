@@ -353,7 +353,7 @@
     if(op.kind==='ddt') {
       const state=op.completed&&warn?'completato; riferimenti storici da riconciliare.':op.workflowStatus==='reopened'?'riaperto, scarico da verificare.':op.status==='acquired'?({processing:'scarico in elaborazione.',ready:'pronto per lo scarico.',pending:'acquisito, in attesa dello scarico.'}[op.workflowStatus]||'acquisito nell’Hub, in attesa dello scarico.'):
         ({discharged:'scarico confermato.',historical:'storico, movimenti conservati.',review:'scarico da verificare.',blocked:'scarico bloccato.','no-stock':'completato senza movimenti di magazzino.'}[op.status]||'stato da verificare.');
-      return Object.assign(base,{icon:'truck',title:'DDT '+op.number+': '+state,sub:join([dm(op.date),fInt(op.rowCount)+' righe effettive nell’Hub',op.missingReferences?fInt(op.missingReferences)+' riferimenti da verificare':null]),units:op.quantities.map(x=>({q:fQty(x.qty),u:K.safeUnit(x.unit)}))});
+      return Object.assign(base,{icon:'truck',title:'DDT '+op.number+': '+state,sub:join([dm(op.date),fInt(op.rowCount)+' righe effettive nell’Hub',op.status!=='historical'&&op.missingReferences?fInt(op.missingReferences)+' riferimenti da verificare':null]),units:op.quantities.map(x=>({q:fQty(x.qty),u:K.safeUnit(x.unit)}))});
     }
     if(op.kind==='transfer')return Object.assign(base,{icon:'out',title:warn?'Spostamento da verificare.':change==='updated'?'Spostamento aggiornato nell’Hub.':'Spostamento registrato nell’Hub.',sub:join([dm(op.date),(op.from||[]).join(' / ')+' → '+(op.to||[]).join(' / ')]),units:op.quantities.map(x=>({q:fQty(x.qty),u:K.safeUnit(x.unit)}))});
     const feminine=['production','adjustment'].includes(op.kind);
@@ -367,13 +367,16 @@
     const prev=S.hub, oldState=S.hubState;
     S.hub=detail.model||null;S.hubState=detail.state;S.hubVerified=detail.verifiedAt||0;
     S.hubById=new Map(S.hub?S.hub.operations.map(op=>[op.id,op]):[]);
+    const historicalIds=new Set(S.hub?S.hub.operations.filter(op=>op.status==='historical').map(op=>op.id):[]);
+    F.queue=F.queue.filter(msg=>!historicalIds.has(msg.hubKey));
+    for(const el of $$('[data-hub-key]'))if(historicalIds.has(el.dataset.hubKey))el.remove();
     if(!S.hub){if(detail.reason==='clear'){clearFeed();S.deltas.clear();}render();return;}
     F.queue=F.queue.filter(x=>!x.welcome);for(const el of $$('[data-welcome]'))el.remove();
     if(!prev){say(hubSummary());say(hubAutomation());}
     else {
       if(detail.reason!=='documents'&&S.hubState==='live'&&H){
         const previous=new Map(prev.operations.map(op=>[op.id,op]));
-        const changes=H.diff(prev,S.hub).filter(e=>e.operation.kind!=='ddt'||e.operation.inHub||previous.get(e.operation.id)?.inHub);
+        const changes=H.diff(prev,S.hub).filter(e=>e.operation.status!=='historical'&&(e.operation.kind!=='ddt'||e.operation.inHub||previous.get(e.operation.id)?.inHub));
         const messages=changes.map(e=>hubMessage(e.operation,e.kind==='removed'||(e.operation.kind==='ddt'&&!e.operation.inHub),e.kind));
         for(const e of changes)F.queue=F.queue.filter(m=>m.hubKey!==e.operation.id);
         const shown=messages.length>8?[...messages.slice(0,7),overflowMessage(messages.slice(7),'Hub inventario')]:messages;
