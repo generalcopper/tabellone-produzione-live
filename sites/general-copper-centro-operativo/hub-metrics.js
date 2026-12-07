@@ -51,12 +51,17 @@
     let decodedId = id;
     try { decodedId = decodeURIComponent(id); } catch (_) {}
     const identity = documentIdentity(raw, decodedId);
-    if (collection === 'daneaDdts') return { id, identity: keyParts(raw.key) || keyParts(raw.ddtKey) || identity };
+    if (collection === 'daneaDdts') return { id, identity: keyParts(raw.key) || keyParts(raw.ddtKey) || identity, xmlHash: text(raw.xmlHash) };
     if (collection === 'daneaDdtCompleted') return {
-      id, identity, at: iso(raw.createdAt), autoDischarge: raw.autoDischarge === true,
+      id, identity, xmlHash: text(raw.xmlHash), at: iso(raw.createdAt), autoDischarge: raw.autoDischarge === true,
       references: [...refs(raw.movementIds).map(x => LEDGERS[0] + '/' + x), ...refs(raw.finishedMovementIds).map(x => LEDGERS[1] + '/' + x)]
     };
-    if (collection === 'hubDdtState') return { id, identity, status: ['completed', 'review', 'blocked', 'reopened', 'pending', 'processing', 'ready'].includes(raw.status) ? raw.status : 'unknown', at: iso(raw.updatedAt) };
+    if (collection === 'hubDdtState') {
+      const a = raw.historyAcknowledgement;
+      return { id, identity, status: ['completed', 'review', 'blocked', 'reopened', 'pending', 'processing', 'ready', 'historical'].includes(raw.status) ? raw.status : 'unknown', at: iso(raw.updatedAt),
+        history: raw.status === 'historical' && a?.version === 1 && a.approval === 'owner-2026-12-07' && a.key === identity?.key && identity.date < '2026-12-04'
+          ? { sourceHash: text(a.sourceHash), completedHash: text(a.completedHash) } : null };
+    }
     if (collection === 'hubDdtAutomation') return {
       exists: raw.exists !== false, auto: raw.autoEnabled === true, imported: raw.importEnabled === true, worker: raw.workerOwnsDdt === true,
       checkedAt: iso(raw.lastCheckedAt), sourceAt: iso(raw.source && raw.source.exportedAt), error: !!raw.lastError
@@ -95,6 +100,7 @@
     // Structural problems on already completed historical records are a separate audit.
     const completedKeys = new Set(completions.filter(c => c.identity).map(c => c.identity.key));
     const cachedKeys = new Set(cached.filter(c => c.identity).map(c => c.identity.key));
+    const cachedByKey = new Map(cached.filter(c => c.identity).map(c => [c.identity.key,c]));
     const queueKnown = Array.isArray(input.daneaDdts) || input.daneaDdts instanceof Map;
     const queueInvalid = [...cached, ...completions].some(c => !c.identity);
     const pendingKeys = new Set([...cachedKeys].filter(k => !completedKeys.has(k)));
@@ -124,12 +130,17 @@
       const movementRows = [...d.rows.values()];
       for (const r of movementRows) consumed.add(r.id);
       const unreferenced = movementRows.filter(r => !references.includes(r.id)).length;
+      const latestState = d.states.slice().sort((a,b)=>(b.at||'').localeCompare(a.at||''))[0];
+      const ack = latestState?.history;
+      const historical = latestState?.status === 'historical' && ack?.sourceHash && ack.completedHash && d.completions.length === 1
+        && cachedByKey.get(d.key)?.xmlHash === ack.sourceHash && d.completions[0].xmlHash === ack.completedHash;
       let status = 'acquired';
       if (d.states.some(s => s.status === 'blocked')) status = 'blocked';
+      else if (historical && !d.states.some(s => ['review', 'reopened', 'unknown'].includes(s.status))) status = 'historical';
+      else if (d.states.some(s => s.status === 'historical')) status = 'review';
       else if (conflict || missingReferences || movementRows.some(r => !r.valid) || unreferenced || d.states.some(s => ['review', 'reopened', 'unknown'].includes(s.status))) status = 'review';
       else if (references.length && movementRows.some(r => r.qty > 0) && d.completions.every(c => c.autoDischarge)) status = 'discharged';
       else if (d.completions.length) status = movementRows.some(r => r.qty > 0) ? 'review' : 'no-stock';
-      const latestState = d.states.slice().sort((a,b)=>(b.at||'').localeCompare(a.at||''))[0];
       const op = operation('ddt:' + fingerprint(d.key), 'ddt', movementRows, { number: publicNumber(d.number), date: d.date, status, missingReferences, unreferenced, completed: completedKeys.has(d.key), pending: pendingKeys.has(d.key),
         inHub: cachedKeys.has(d.key) || d.completions.length > 0 || d.states.length > 0 || movementRows.length > 0, workflowStatus: latestState?.status || null,
         at: [...movementRows.map(r => r.at), ...d.completions.map(c => c.at)].filter(Boolean).sort().at(-1) || null });

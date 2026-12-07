@@ -3,6 +3,15 @@ import {digest,plan} from './planner.mjs';
 import {blockedDetails,failureSignature} from './consumption-policy.mjs';
 import {applyGuarded,assertProtocol,loadPlanningContext} from './stock-admin.mjs';
 const stamp=()=>FieldValue.serverTimestamp();
+// Owner-approved legacy anomalies are acknowledged without rewriting any stock.
+// The acknowledgement applies only to the exact cached/completed source pair.
+export function acceptedHistory(state,key,sourceHash,completed,{absent=false}={}){
+  const a=state?.historyAcknowledgement;
+  return !!(completed && state?.status==='historical' && a?.version===1 && a.approval==='owner-2026-12-07'
+    && a.key===key && /^.+__2026-\d\d-\d\d$/.test(key) && key.slice(-10)<'2026-12-04'
+    && a.sourceAbsent===absent && typeof sourceHash==='string' && a.sourceHash===sourceHash
+    && typeof completed.xmlHash==='string' && a.completedHash===completed.xmlHash);
+}
 export const collectionNames=['finishedProducts','finishedProductCategories','products','categories','inventoryMovements','finishedInventoryMovements'];
 const set=(ref,data,merge=false)=>({kind:'set',ref,data,...(merge?{options:{merge:true}}:{})});
 export function sourceRecent(source,now=Date.now()){
@@ -22,7 +31,8 @@ export class HubStore{
       const old=cache.get(d.key),history=done.get(d.key),previousState=currentStates.get(d.key),same=old?.xmlHash===d.hash;
       if(same)summary.unchanged++;else if(old)summary.changed++;else summary.new++;
       if(dryRun)continue;
-      if(same&&previousState&&(!history||history.xmlHash===d.hash||previousState.status==='review'))continue;
+      if(same&&previousState&&(acceptedHistory(previousState,d.key,d.hash,history)||
+        (previousState.status!=='historical'&&(!history||history.xmlHash===d.hash||previousState.status==='review'))))continue;
       await this.db.runTransaction(async tx=>{
         if(lease)await lease.check(tx);
         const ref=this.col('daneaDdts').doc(encodeURIComponent(d.key)),state=this.col('hubDdtState').doc(encodeURIComponent(d.key)),doneRef=this.col('daneaDdtCompleted').doc(encodeURIComponent(d.key));
@@ -31,7 +41,9 @@ export class HubStore{
           tx.set(ref,{...d,xmlHash:d.hash,rowsCount:d.rows.length,rev:(prev?.rev||0)+1,syncState:prev?'updated':'new',source:'DaneaReadOnly',sourceId:d.sourceId||'',updatedAt:stamp(),lastSeenAt:stamp(),...(prev?{}:{createdAt:stamp()})},{merge:true});
         }
         let status=complete?'completed':'pending',reason='';
-        if(complete&&complete.xmlHash!==d.hash){status='review';reason='Documento già lavorato modificato alla fonte. Scarico precedente conservato';}
+        if(acceptedHistory(exception,d.key,d.hash,complete)){status='historical';}
+        else if(exception?.status==='historical'){status='review';reason='Documento modificato dopo il riconoscimento storico. Movimenti conservati';}
+        else if(complete&&complete.xmlHash!==d.hash){status='review';reason='Documento già lavorato modificato alla fonte. Scarico precedente conservato';}
         else if(exception?.historyIssue){status='review';reason=exception.historyIssue;}
         else if(exception?.status==='reopened'){status='review';reason='Documento riaperto manualmente';}
         else if(!prev&&!complete&&(!config.baselineImported||(config.cutoverDate&&d.date<config.cutoverDate))){status='review';reason='Documento precedente al passaggio: verifica scarico';}
@@ -41,7 +53,14 @@ export class HubStore{
       });
     }
     for(const [key]of cache){if(seen.has(key))continue;summary.absent++;
-      if(!dryRun)await this.db.runTransaction(async tx=>{if(lease)await lease.check(tx);tx.set(this.col('hubDdtState').doc(encodeURIComponent(key)),{key,status:'review',reason:'Documento storico assente dalla copia attuale; movimenti conservati',updatedAt:stamp()},{merge:true});});
+      if(!dryRun)await this.db.runTransaction(async tx=>{
+        if(lease)await lease.check(tx);
+        const state=this.col('hubDdtState').doc(encodeURIComponent(key));
+        const [s,c,h]=await tx.getAll(state,this.col('daneaDdts').doc(encodeURIComponent(key)),this.col('daneaDdtCompleted').doc(encodeURIComponent(key)));
+        if(acceptedHistory(s.data(),key,c.data()?.xmlHash,h.data(),{absent:true}))return;
+        const reason='Documento storico assente dalla copia attuale; movimenti conservati';
+        if(s.data()?.status!=='review'||s.data()?.reason!==reason)tx.set(state,{key,status:'review',reason,updatedAt:stamp()},{merge:true});
+      });
     }
     if(!dryRun)await this.recordSource(source,{baselineImported:true,importSummary:summary,lastImportedAt:stamp()},lease);
     return summary;
@@ -62,6 +81,7 @@ export class HubStore{
       if(!cfg.importEnabled||!cfg.workerOwnsDdt)throw Error('Servizio DDT non attivo');
       if(automatic&&(!cfg.autoEnabled||!cfg.stockSafetyValidated))return {ok:false,reason:'Scarico automatico sospeso'};
       if(done.exists)return {ok:true,alreadyCompleted:true};
+      if(state.data()?.historyAcknowledgement)return {ok:false,reason:'DDT storico riconosciuto: nuovo scarico escluso'};
       if(!cache.exists)throw Error('DDT non trovato');
       const protocol=await assertProtocol(tx,this.db);
       const ddt=cache.data();
@@ -93,6 +113,8 @@ export class HubStore{
     const id=encodeURIComponent(key),ref=this.col('daneaDdtCompleted').doc(id),op=this.col('hubDdtOperations').doc();
     return this.db.runTransaction(async tx=>{
       await assertProtocol(tx,this.db);
+      const state=await tx.get(this.col('hubDdtState').doc(encodeURIComponent(key)));
+      if(state.data()?.historyAcknowledgement)throw Error('DDT storico riconosciuto: movimenti conservati');
       const old=await tx.get(ref);if(!old.exists)return {ok:true,alreadyOpen:true};const data=old.data();
       if(expectedHash!==data.xmlHash)throw Error('Revisione del completato cambiata');
       const refs=[...(data.movementIds||[]).map(id=>this.col('inventoryMovements').doc(id)),...(data.finishedMovementIds||[]).map(id=>this.col('finishedInventoryMovements').doc(id))];

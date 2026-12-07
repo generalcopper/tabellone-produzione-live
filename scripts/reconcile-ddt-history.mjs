@@ -16,6 +16,7 @@ export function assertStockCoherent(data){
  return stored;
 }
 export async function reconcileHistory(db,{apply=false,beforeCommit}={}){
+ if(apply&&!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Historical stock repair retired: owner requested unchanged inventory on 2026-12-07');
  const org=db.doc('orgs/generalcopper'),names=['daneaDdtCompleted','inventoryMovements','finishedInventoryMovements','hubStockBalances'];
  const snapshot=await db.runTransaction(async tx=>{
   const snaps={},data={};for(const name of names){const s=await tx.get(org.collection(name));snaps[name]=s.docs;data[name]=s.docs.map(d=>({id:d.id,...d.data()}));}
@@ -62,7 +63,7 @@ export async function reconcileHistory(db,{apply=false,beforeCommit}={}){
  for(const doc of data.daneaDdtCompleted.filter(d=>!KEYS.includes(d.key)))assert.deepEqual(verified.daneaDdtCompleted.find(d=>d.id===doc.id),doc,'Unrelated completed DDT changed');
  return {...proof,applied:true,stockCoherent:true,unrelatedCompletedDocumentsUnchanged:true};
 }
-if(import.meta.url===pathToFileURL(process.argv[1]).href){
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  if(process.env.FIRESTORE_EMULATOR_HOST)throw Error('Live reconciliation entry point must not target an emulator');
  const {app,db}=openDdtAdminSession();try{
   const result=await reconcileHistory(db,{apply:process.argv.includes('--apply')});await fs.mkdir('ddt-reconciliation-proof',{recursive:true});await fs.writeFile('ddt-reconciliation-proof/'+(result.applied?'activation':'plan')+'.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));

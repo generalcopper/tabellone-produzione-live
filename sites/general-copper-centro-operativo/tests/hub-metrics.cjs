@@ -5,6 +5,14 @@ function input(raw={},auto={}){const data={};for(const col of H.COLLECTIONS)data
 function completed(extra={}){return{key,number:'100',date,autoDischarge:true,movementIds:['m1'],finishedMovementIds:[],createdAt:'2026-12-06T14:00:00Z',...extra};}
 const base=()=>({inventoryMovements:[['m1',row()]],daneaDdtCompleted:[['c1',completed()]],hubDdtState:[['s1',{key,status:'completed'}]]});
 const danea={documents:[{type:'D',number:'100',date,customer_name:'CLIENTE_RISERVATO',rows:[{quantity:999,price:999999}]}]};
+test('Acknowledged historical errors remain neutral without changing recorded quantities',()=>{
+ const k='13__2026-01-02',a={version:1,approval:'owner-2026-12-07',key:k,sourceHash:'s',completedHash:'h'};
+ const raw={inventoryMovements:[['m',row({daneaDdtKey:k,date:'2026-01-02',qty:12})]],daneaDdts:[['d',{key:k,xmlHash:'s'}]],daneaDdtCompleted:[['c',completed({key:k,xmlHash:'h',movementIds:['deleted']})]],hubDdtState:[['s',{key:k,status:'historical',historyAcknowledgement:a}]]};
+ const m=H.build(input(raw),null,now);assert.equal(m.counts.ddtReview,0);assert.equal(m.counts.ddtPending,0);assert.equal(m.operations[0].status,'historical');assert.deepEqual(m.operations[0].quantities,[{unit:'kg',qty:12}]);
+ assert.doesNotMatch(JSON.stringify(m),/owner-2026-12-07|historyAcknowledgement|sourceHash|completedHash/);
+ raw.daneaDdts[0][1].xmlHash='new';assert.equal(H.build(input(raw),null,now).counts.ddtReview,1);
+ raw.daneaDdts[0][1].xmlHash='s';raw.hubDdtState[0][1].historyAcknowledgement=null;assert.equal(H.build(input(raw),null,now).counts.ddtReview,1);
+});
 test('Danea + Hub import + Hub movements form one DDT; quantities only from Hub',()=>{const m=H.build(input(base()),danea,now);assert.equal(m.operations.length,1);assert.equal(m.counts.ddtToday,1);assert.deepEqual(m.operations[0].quantities,[{unit:'kg',qty:5}]);assert.equal(m.operations[0].status,'discharged');});
 test('Repeated reads and reordered records produce no duplicate event',()=>{const a=H.build(input(base()),danea,now),b=H.build(input(base()),structuredClone(danea),now+1000);assert.deepEqual(H.diff(a,b),[]);});
 test('Danea document edits never create a second discharge or change Hub quantities',()=>{const a=H.build(input(base()),danea,now),d=structuredClone(danea);d.documents[0].rows[0].quantity=456;const b=H.build(input(base()),d,now);assert.deepEqual(H.diff(a,b),[]);assert.equal(b.counts.ddtToday,1);});

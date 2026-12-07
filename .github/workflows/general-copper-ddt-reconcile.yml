@@ -2,7 +2,7 @@ name: Verify historical DDT reconciliation
 on:
   push:
     branches: [codex/general-copper-ddt-reconcile-20261207]
-    paths: ['scripts/*reconcil*.mjs', '.github/workflows/general-copper-ddt-reconcile.yml']
+    paths: ['scripts/*reconcil*.mjs', 'scripts/*history*', 'services/hub-ddt-automation/store.mjs', 'services/hub-ddt-automation/history-ack-emulator.test.mjs', 'sites/general-copper-centro-operativo/**', '.github/workflows/general-copper-ddt-reconcile.yml']
 permissions:
   contents: read
 jobs:
@@ -25,6 +25,10 @@ jobs:
         run: |
           npm --prefix services/hub-ddt-automation ci --ignore-scripts --no-audit --no-fund
           ln -s ../services/hub-ddt-automation/node_modules scripts/node_modules
+      - name: Check counting and Hub display
+        run: |
+          node --test services/hub-ddt-automation/consumption-policy.test.mjs services/hub-ddt-automation/historical-policy.test.mjs
+          node --test sites/general-copper-centro-operativo/tests/hub-metrics.cjs sites/general-copper-centro-operativo/tests/kiosk-events.cjs sites/general-copper-centro-operativo/tests/kiosk-privacy.cjs
       - name: Test historical repair and transactional stock safety
         run: |
           gcloud emulators firestore start --host-port=127.0.0.1:8088 --project=demo-general-copper-reconcile --quiet > /tmp/ddt-reconcile-emulator.log 2>&1 &
@@ -34,3 +38,12 @@ jobs:
           done
           if ! curl -s http://127.0.0.1:8088/ >/dev/null; then cat /tmp/ddt-reconcile-emulator.log; exit 1; fi
           FIRESTORE_EMULATOR_HOST=127.0.0.1:8088 node --test scripts/ddt-reconciliation-emulator.test.mjs
+          FIRESTORE_EMULATOR_HOST=127.0.0.1:8088 node --test services/hub-ddt-automation/history-ack-emulator.test.mjs
+      - name: Verify future deliveries and stock concurrency
+        run: |
+          gcloud emulators firestore start --host-port=127.0.0.1:8086 --project=demo-general-copper-ddt --quiet > /tmp/ddt-new-emulator.log 2>&1 &
+          for i in $(seq 1 50); do
+            if curl -s http://127.0.0.1:8086/ >/dev/null; then break; fi
+            sleep 1
+          done
+          FIRESTORE_EMULATOR_HOST=127.0.0.1:8086 node --test services/hub-ddt-automation/store-emulator.test.mjs

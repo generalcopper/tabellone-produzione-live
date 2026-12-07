@@ -352,7 +352,7 @@
     if(removed)return Object.assign(base,{tone:'info',title:label+': registrazione non più presente nell’Hub.',sub:dm(op.date)});
     if(op.kind==='ddt') {
       const state=op.completed&&warn?'completato; riferimenti storici da riconciliare.':op.workflowStatus==='reopened'?'riaperto, scarico da verificare.':op.status==='acquired'?({processing:'scarico in elaborazione.',ready:'pronto per lo scarico.',pending:'acquisito, in attesa dello scarico.'}[op.workflowStatus]||'acquisito nell’Hub, in attesa dello scarico.'):
-        ({discharged:'scarico confermato.',review:'scarico da verificare.',blocked:'scarico bloccato.','no-stock':'completato senza movimenti di magazzino.'}[op.status]||'stato da verificare.');
+        ({discharged:'scarico confermato.',historical:'storico, movimenti conservati.',review:'scarico da verificare.',blocked:'scarico bloccato.','no-stock':'completato senza movimenti di magazzino.'}[op.status]||'stato da verificare.');
       return Object.assign(base,{icon:'truck',title:'DDT '+op.number+': '+state,sub:join([dm(op.date),fInt(op.rowCount)+' righe effettive nell’Hub',op.missingReferences?fInt(op.missingReferences)+' riferimenti da verificare':null]),units:op.quantities.map(x=>({q:fQty(x.qty),u:K.safeUnit(x.unit)}))});
     }
     if(op.kind==='transfer')return Object.assign(base,{icon:'out',title:warn?'Spostamento da verificare.':change==='updated'?'Spostamento aggiornato nell’Hub.':'Spostamento registrato nell’Hub.',sub:join([dm(op.date),(op.from||[]).join(' / ')+' → '+(op.to||[]).join(' / ')]),units:op.quantities.map(x=>({q:fQty(x.qty),u:K.safeUnit(x.unit)}))});
