@@ -1,0 +1,39 @@
+name: Configure and audit General Copper DDT pieces
+on:
+  push:
+    branches: [codex/general-copper-ddt-1577-20261207]
+    paths: ['scripts/extend-ddt-piece-policies.mjs', 'scripts/audit-ddt-all-codes.mjs', '.github/workflows/general-copper-ddt-pieces.yml']
+permissions:
+  contents: read
+concurrency:
+  group: general-copper-ddt-piece-configuration
+  cancel-in-progress: false
+jobs:
+  configure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: |
+          npm --prefix services/hub-ddt-automation ci --ignore-scripts --no-audit --no-fund
+          ln -s ../services/hub-ddt-automation/node_modules scripts/node_modules
+          node --check scripts/extend-ddt-piece-policies.mjs
+          node --check scripts/audit-ddt-all-codes.mjs
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TABELLONE_PRODUZIONE_LIV_E313E }}
+      - name: Validate, back up and extend confirmed packaging policies
+        run: node scripts/extend-ddt-piece-policies.mjs --apply
+      - name: Read-only audit of every previously discharged code
+        if: always()
+        run: node scripts/audit-ddt-all-codes.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: general-copper-ddt-piece-proof
+          path: ddt-piece-proof/
+          if-no-files-found: ignore
+          retention-days: 30
