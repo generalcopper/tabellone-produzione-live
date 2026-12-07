@@ -1,0 +1,36 @@
+name: Verify historical DDT reconciliation
+on:
+  push:
+    branches: [codex/general-copper-ddt-reconcile-20261207]
+    paths: ['scripts/*reconcil*.mjs', '.github/workflows/general-copper-ddt-reconcile.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          install_components: cloud-firestore-emulator
+      - name: Install existing locked dependencies
+        run: |
+          npm --prefix services/hub-ddt-automation ci --ignore-scripts --no-audit --no-fund
+          ln -s ../services/hub-ddt-automation/node_modules scripts/node_modules
+      - name: Test historical repair and transactional stock safety
+        run: |
+          gcloud emulators firestore start --host-port=127.0.0.1:8088 --project=demo-general-copper-reconcile --quiet > /tmp/ddt-reconcile-emulator.log 2>&1 &
+          for i in $(seq 1 50); do
+            if curl -s http://127.0.0.1:8088/ >/dev/null; then break; fi
+            sleep 1
+          done
+          if ! curl -s http://127.0.0.1:8088/ >/dev/null; then cat /tmp/ddt-reconcile-emulator.log; exit 1; fi
+          FIRESTORE_EMULATOR_HOST=127.0.0.1:8088 node --test scripts/ddt-reconciliation-emulator.test.mjs
