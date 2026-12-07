@@ -17,40 +17,52 @@ export function plan(ddt,{finishedProducts=[],finishedProductCategories=[],produ
   for(const c of finishedProductCategories)cats.set(norm(c.key||c.id),c);
   for(const p of products)prods.set(norm(p.code),p);
   for(const c of categories)rawCats.set(norm(c.key||c.id),c);
-  const agent=isAgenti(ddt.warehouse), needs=new Map(),approvedNeeds=new Map(),consumptionPolicies=new Map();
+  const agent=isAgenti(ddt.warehouse), needs=new Map(),approvedNeeds=new Map(),legacyNeeds=new Map(),consumptionPolicies=new Map();
   for(const row of ddt.rows){
     if(!text(row.code)){if(skipNoCode)continue;return fail('Riga senza codice articolo');}
     const fp=fps.get(norm(row.code));if(!fp)return fail('Prodotto finito da configurare',{code:row.code});
-    // Negative/invalid quantities need an explicit review; never turn a return into a sale.
-    const q=Number(row.qty);if(!Number.isFinite(q)||q<0)return fail('Quantità da verificare',{code:row.code});
-    if(!Number.isSafeInteger(q))return fail('Quantità DDT non intera: verifica necessaria, nessun arrotondamento',{code:row.code});
-    const count=q;if(!count)continue;
-    if(!discharge)continue;
-    if(agent){const k=norm(row.code),it=needs.get(k)||{code:text(row.code),name:text(fp.name||row.desc||row.code),uom:text(fp.uom||row.uom||'pz'),qty:0};it.qty+=count;needs.set(k,it);continue;}
     const cat=cats.get(norm(fp.categoryKey||fp.category||fp.catKey||fp.categoryId));
     const cb=cat&&(cat.bom||cat.components||cat.distintaBase),fb=fp.components||fp.bom||fp.distintaBase;
     const baseBom=Array.isArray(cb)&&cb.length?cb:Array.isArray(fb)?fb:[];
     const resolved=policyFor(fp,row,cat,baseBom);if(!resolved.ok)return resolved;
-    const policy=resolved.policy,bom=policy?policy.components:baseBom;let valid=0;
-    if(policy)consumptionPolicies.set(norm(row.code),{productCode:row.code,policyId:policy.id,inputUom:policy.inputUom,sourceBomHash:policy.sourceBomHash});
+    const policy=resolved.policy,legacy=policy?.legacyNearest===true;
+    // Negative/invalid quantities need an explicit review; never turn a return into a sale.
+    const q=Number(row.qty);if(!Number.isFinite(q)||q<0)return fail('Quantità da verificare',{code:row.code});
+    const count=legacy?Math.round(q):q;
+    if(!Number.isSafeInteger(count))return fail('Quantità DDT non intera: verifica necessaria, nessun arrotondamento',{code:row.code});
+    if(!count)continue;
+    if(!discharge)continue;
+    if(policy)consumptionPolicies.set(norm(row.code),{productCode:row.code,policyId:policy.id,inputUom:policy.inputUom,sourceBomHash:policy.sourceBomHash,...(legacy?{mode:'legacy-nearest'}:{})});
+    if(agent){const k=norm(row.code),it=needs.get(k)||{code:text(row.code),name:text(fp.name||row.desc||row.code),uom:text(fp.uom||row.uom||'pz'),qty:0};it.qty+=count;needs.set(k,it);continue;}
+    const bom=policy?policy.components:baseBom;let valid=0;
     for(const c of bom){
-      const code=text(c.code),k=norm(code);if(!code||fps.has(k)){if(policy)return fail('Componente della regola non disponibile',{code,reasonCode:'consumption-policy-component'});continue;}
+      const code=text(c.code),k=norm(code);if(!code||fps.has(k)){if(policy&&!legacy)return fail('Componente della regola non disponibile',{code,reasonCode:'consumption-policy-component'});continue;}
       const p=prods.get(k),macro=norm(rawCats.get(norm(p?.category))?.macro);
-      if((policy&&!p)||(macro && !['materie_prime','imballaggi'].includes(macro))){if(policy)return fail('Componente della regola non disponibile',{code,reasonCode:'consumption-policy-component'});continue;}
-      const per=policy?c.qty:compQtyPerUnit(c);if(!Number.isFinite(per)||per<=0)continue;valid++;
-      const target=policy?approvedNeeds:needs,group=policy?JSON.stringify([norm(row.code),policy.id,k]):k;
-      const it=target.get(group)||{code,name:text(p?.name||c.name||c.articolo||code),uom:text(c.uom),qty:0,...(policy?{rounding:c.rounding}: {})};it.qty+=per*count;target.set(group,it);
+      if((policy&&!legacy&&!p)||(macro && !['materie_prime','imballaggi'].includes(macro))){if(policy&&!legacy)return fail('Componente della regola non disponibile',{code,reasonCode:'consumption-policy-component'});continue;}
+      const per=policy&&!legacy?c.qty:compQtyPerUnit(c);if(!Number.isFinite(per)||per<=0)continue;valid++;
+      const target=legacy?legacyNeeds:policy?approvedNeeds:needs,group=policy&&!legacy?JSON.stringify([norm(row.code),policy.id,k]):k;
+      const it=target.get(group)||{code,name:text(p?.name||c.name||c.articolo||code),uom:text(c.uom),qty:0,...(policy&&!legacy?{rounding:c.rounding}: {})};it.qty+=per*count;target.set(group,it);
     }
     if(!valid)return fail('Distinta base da configurare',{code:row.code});
   }
   if(!discharge)return {ok:true,movements:[],allocations:[],finishedAllocations:[],autoDischarge:false};
+  for(const item of legacyNeeds.values()){
+    // The original Hub aggregates a shared component over the whole DDT before
+    // rounding once, including components measured in kg/l. Preserve that rule.
+    const qty=Math.round(item.qty);if(!Number.isSafeInteger(qty)||qty<0)return fail('Quantità distinta non valida',{code:item.code});
+    if(!qty)continue;
+    const k=norm(item.code),it=needs.get(k)||{code:item.code,name:item.name,uom:item.uom,qty:0};it.qty+=qty;needs.set(k,it);
+  }
   for(const item of approvedNeeds.values()){
     const rounded=Math.round(item.qty),nearInteger=Math.abs(item.qty-rounded)<=1e-8;
     const qty=nearInteger?rounded:item.rounding==='ceil'?Math.ceil(item.qty):NaN;
     if(!Number.isSafeInteger(qty)||qty<=0)return fail('Consumo confermato non intero: verifica necessaria',{code:item.code,requiredExact:item.qty,unit:item.uom,reasonCode:'confirmed-consumption-not-integer'});
     const k=norm(item.code),it=needs.get(k)||{code:item.code,name:item.name,uom:item.uom,qty:0};it.qty+=qty;needs.set(k,it);
   }
-  if(!needs.size)return skipNoCode?{ok:true,movements:[],allocations:[],finishedAllocations:[],autoDischarge:false}:fail('Nessun movimento calcolabile');
+  if(!needs.size){
+    if(legacyNeeds.size)return {ok:true,movements:[],allocations:[],finishedAllocations:[],autoDischarge:true,consumptionPolicies:[...consumptionPolicies.values()]};
+    return skipNoCode?{ok:true,movements:[],allocations:[],finishedAllocations:[],autoDischarge:false}:fail('Nessun movimento calcolabile');
+  }
   const stock=new Map();
   for(const mv of agent?finishedInventoryMovements:inventoryMovements){
     const k=norm(mv.code);if(!needs.has(k))continue;

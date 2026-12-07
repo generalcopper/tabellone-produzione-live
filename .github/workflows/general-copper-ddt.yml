@@ -1,7 +1,7 @@
 name: Verify General Copper DDT recovery
 on:
   push:
-    branches: [codex/general-copper-ddt-20261207]
+    branches: [codex/general-copper-ddt-20261207, codex/general-copper-ddt-1577-20261207]
     paths: ['services/hub-ddt-automation/**', 'services/hub-ddt-automation-baseline/**', 'scripts/check-live-ddt.mjs', '.github/workflows/general-copper-ddt.yml']
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
           npm --prefix services/hub-ddt-automation ci --ignore-scripts --no-audit --no-fund
           ln -s ../services/hub-ddt-automation/node_modules scripts/node_modules
           ln -s ../hub-ddt-automation/node_modules services/hub-ddt-automation-baseline/node_modules
-          node --test services/hub-ddt-automation/consumption-policy.test.mjs
+          node --test services/hub-ddt-automation/consumption-policy.test.mjs services/hub-ddt-automation/historical-policy.test.mjs
       - name: Test stock transactions, concurrent deliveries and interrupted commits
         run: |
           gcloud emulators firestore start --host-port=127.0.0.1:8086 --project=demo-general-copper-ddt --quiet > /tmp/ddt-emulator.log 2>&1 &
@@ -43,11 +43,19 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TABELLONE_PRODUZIONE_LIV_E313E }}
       - name: Compare live planning without business writes
+        if: github.ref_name == 'codex/general-copper-ddt-20261207'
         run: node scripts/check-live-ddt.mjs
+      - name: Verify the historical calculation against recorded allocations
+        if: github.ref_name == 'codex/general-copper-ddt-1577-20261207'
+        run: |
+          node scripts/audit-ddt-historical-rules.mjs
+          node scripts/replay-ddt-history.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: general-copper-ddt-verification
-          path: ddt-live-proof/
+          path: |
+            ddt-live-proof/
+            ddt-piece-proof/
           if-no-files-found: ignore
           retention-days: 7

@@ -10,6 +10,16 @@ export function policyFor(fp,row,category,bom){
   const p=fp.ddtConsumption;
   if(p==null)return {ok:true,policy:null};
   const failure=()=>({ok:false,reason:'Regola di consumo da riconfermare: unità o distinta cambiate',reasonCode:'consumption-policy-mismatch',code:row.code});
+  if(p.version===2){
+    // The owner requested the previous counting method. Bind it to the inspected
+    // product, units and exact BOM; never infer a mass/volume/piece conversion.
+    const categoryBom=category&&(category.bom||category.components||category.distintaBase);
+    const source=Array.isArray(categoryBom)&&categoryBom.length?'category':'product';
+    if(p.mode!=='legacy-nearest'||p.approved!==true||!p.approvedBy||!p.approvedAt||!p.evidence?.sourceSha||!Array.isArray(p.inputUoms)||!p.inputUoms.length)return failure();
+    if(!p.inputUoms.every(x=>typeof x==='string'&&unit(x)===x)||!p.inputUoms.includes(unit(row.uom))||unit(fp.uom)!==p.productUom)return failure();
+    if(norm(fp.categoryKey||fp.category||fp.catKey||fp.categoryId)!==norm(p.categoryKey)||source!==p.bomSource||!bom.length||bomSignature(bom)!==p.sourceBomHash)return failure();
+    return {ok:true,policy:{...p,id:hash(p),productCode:row.code,inputUom:unit(row.uom),components:bom,legacyNearest:true}};
+  }
   if(p.version!==1||p.approved!==true||!String(p.approvedBy||'').trim()||!p.approvedAt||!Array.isArray(p.components)||!p.components.length||p.components.length>50)return failure();
   if(unit(row.uom)!==unit(p.inputUom)||unit(fp.uom)!==unit(p.inputUom)||!unit(p.inputUom))return failure();
   if(norm(fp.categoryKey||fp.category||fp.catKey||fp.categoryId)!==norm(p.categoryKey)||norm(category?.key||category?.id)!==norm(p.categoryKey)||bomSignature(bom)!==p.sourceBomHash)return failure();

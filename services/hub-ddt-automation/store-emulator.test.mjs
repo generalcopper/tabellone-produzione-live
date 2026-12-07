@@ -39,6 +39,16 @@ test('store contract against Firestore emulator',{timeout:90000},async t=>{
   await store.complete(ddt.key,{automatic:true});const after=await doc('hubDdtState').get();assert.equal(after.updateTime.toMillis(),before.updateTime.toMillis());
   assert.equal((await store.col('inventoryMovements').get()).size,0);assert.equal((await doc('daneaDdtCompleted').get()).exists,false);assert.equal((await db.doc(PROTOCOL).get()).data().revision,0);
  });
+ await t.test('historical rounding recovers once under concurrent deliveries',async()=>{
+  await seed(false);await store.complete(ddt.key,{automatic:true});
+  await store.col('finishedProducts').doc('item').update({ddtConsumption:{version:2,mode:'legacy-nearest',approved:true,approvedBy:'owner',approvedAt:'2026-12-07',productUom:'pz',inputUoms:['pz'],categoryKey:'five',bomSource:'category',sourceBomHash:bomSignature(bom),evidence:{sourceSha:'verified-source'}}});
+  const results=await Promise.all(Array.from({length:6},()=>store.complete(ddt.key,{automatic:true})));
+  assert.equal(results.filter(r=>r.alreadyCompleted).length,5);
+  const movements=await store.col('inventoryMovements').get();assert.equal(movements.size,3);
+  assert.deepEqual(Object.fromEntries(movements.docs.map(d=>[d.data().code,d.data().qty])),{BOX:2,CAP:6,CAN:6});
+  assert.equal((await store.col('hubDdtOperations').get()).size,1);assert.equal((await db.doc(PROTOCOL).get()).data().revision,1);
+  assert.equal((await doc('daneaDdtCompleted').get()).data().consumptionPolicies[0].mode,'legacy-nearest');
+ });
  await t.test('configuration correction automatically recovers the blocked document once',async()=>{
   await seed(false);await store.complete(ddt.key,{automatic:true});await store.col('finishedProducts').doc('item').update({ddtConsumption:policy()});
   assert.equal((await store.complete(ddt.key,{automatic:true})).ok,true);assert.equal((await store.complete(ddt.key,{automatic:true})).alreadyCompleted,true);
