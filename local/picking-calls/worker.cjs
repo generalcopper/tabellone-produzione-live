@@ -50,7 +50,9 @@ async function run(candidate){
   if(Date.now()>grant.expiresAt){journal.receipts.push({action:'result',id:grant.id,nonce:grant.nonce,sequence:++sequence,status:'CANCELLED',ended:true});persist();return;}
   log('call_started_'+candidate.kind.toLowerCase());
   const result=await page.evaluate(grant=>window.__lgPickingCall.start(grant),{expiresAt:grant.expiresAt,kind:grant.kind});
-  fs.writeFileSync(path.join(data,'last-result.json'),JSON.stringify({at:new Date().toISOString(),id:grant.id,kind:grant.kind,...result}));
+  const record=JSON.stringify({at:new Date().toISOString(),id:grant.id,uid:candidate.uid,kind:grant.kind,...result});
+  const results=path.join(data,'results');fs.mkdirSync(results,{recursive:true});
+  fs.writeFileSync(path.join(results,grant.id+'.json'),record);fs.writeFileSync(path.join(data,'last-result.json'),record);
   log('call_finished_'+result.status.toLowerCase());
  }catch(e){
   log('call_attempt_error');
@@ -61,7 +63,7 @@ async function run(candidate){
   try{await drain();}catch{log('receipt_pending');}
  }
 }
-function status(){fs.writeFileSync(statusFile,JSON.stringify({pid:process.pid,state:ready()?'READY':'ERROR',updatedAt:new Date().toISOString(),bridgeLastSuccessAt:lastSuccess?new Date(lastSuccess).toISOString():null,transport:'WHATSAPP_WEB',voice:voice.id,pendingReceipts:journal.receipts.length}));}
+function status(){fs.writeFileSync(statusFile,JSON.stringify({pid:process.pid,state:ready()?'READY':'ERROR',updatedAt:new Date().toISOString(),bridgeLastSuccessAt:lastSuccess?new Date(lastSuccess).toISOString():null,transport:'WHATSAPP_WEB',voice:voice.id,version:'2026-12-07-audio',schedule:'14:00 Europe/Rome; once per day',pendingReceipts:journal.receipts.length}));}
 async function main(){
  if(fs.existsSync(lock)){const old=JSON.parse(fs.readFileSync(lock,'utf8'));try{process.kill(old.pid,0);throw Error('Call worker already running');}catch(e){if(e.code!=='ESRCH')throw e;}fs.unlinkSync(lock);}
  fs.writeFileSync(lock,JSON.stringify({pid:process.pid}),{flag:'wx'});

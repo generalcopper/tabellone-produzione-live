@@ -29,7 +29,8 @@ async function prepare(page,wav,phone,onState){
    if(typeof original!=='function')throw Error('LOCAL_AUDIO_UNAVAILABLE');
    const stack=await window.require('WAWebVoipStackInterface').getVoipStackInterface();
    if(typeof stack?.endCall!=='function')throw Error('WHATSAPP_CALL_UNAVAILABLE');
-   const audio=window.__lgPickingAudio;
+   const audio=window.__lgPickingAudio,nativeAudio=window.require('WAWebVoipAudioCaptureAndPlayback');
+   if(typeof nativeAudio.waitForPlaybackStart!=='function')throw Error('NATIVE_AUDIO_READINESS_UNAVAILABLE');
    if(!audio?.stats().ready)throw Error('PCM_STREAM_NOT_READY');
    let wid=null;
    if(phone){
@@ -37,7 +38,7 @@ async function prepare(page,wav,phone,onState){
     if(!target?.wid){await audio.close();throw Error('NUMBER_NOT_ON_WHATSAPP');}
     wid=target.wid;
    }
-   const state={callback,started:false,finished:false,callId:null,answerAt:0,audioAt:0,micMutedAtAnswer:null,source:null,restored:false,accepted:false,callStates:[],credibleSignal:null};
+   const state={callback,started:false,finished:false,callId:null,answerAt:0,audioAt:0,micMutedAtAnswer:null,source:null,restored:false,accepted:false,callStates:[],credibleSignal:null,playbackReady:false,playbackMicRequests:0,audioIssue:null};
    const samePeer=call=>!!wid&&call?.outgoing===true&&
     (call.peerJid?._serialized===wid._serialized||call.peerJid?.user===wid.user);
    const report=(status,extra={})=>{void window[callback]({status,...extra}).catch(()=>{});};
@@ -68,7 +69,7 @@ async function prepare(page,wav,phone,onState){
     }
     if(ongoing()||collection.pendingOutgoingCall)throw Error('WHATSAPP_BUSY');
     state.started=true;getMedia.getUserMedia=replacement;
-    let playbackDone=false,ringing=false,timeout=false,setupFailed=false,audioFailed=false;
+    let playbackDone=false,timeout=false,setupFailed=false,audioFailed=false;
     const began=Date.now(),beforeId=collection.lastActiveCall?.id;
     const observer=setInterval(()=>{
      const current=ongoing();
@@ -83,9 +84,14 @@ async function prepare(page,wav,phone,onState){
      if(collection.isInConnectedCall===true&&!state.answerAt){
       state.answerAt=Date.now();state.micMutedAtAnswer=current.selfMicMuted===true;report('ANSWERED');
      }
-     if(state.answerAt&&!state.audioAt&&current.selfMicMuted!==true&&audio.stats().ready&&
-      window.__lgPickingMicrophone.stats().nativeStreamRequests>0&&window.require('WAWebVoipAudioCaptureAndPlayback').isCurrentAudioInputTrackLive()===true){
-      state.audioAt=Date.now();audio.play();
+     const requests=window.__lgPickingMicrophone.stats().nativeStreamRequests;
+     if(state.audioAt){
+      if(requests!==state.playbackMicRequests)state.audioIssue='NATIVE_CAPTURE_RESTART';
+      else if(current.selfMicMuted===true||nativeAudio.isCurrentAudioInputTrackLive()!==true)state.audioIssue='NATIVE_INPUT_LOST';
+      else if(Date.now()-state.audioAt>audio.stats().durationSeconds*1000+2500)state.audioIssue='AUDIO_CLOCK_STALLED';
+     }
+     if(state.answerAt&&!state.audioAt&&state.playbackReady&&current.selfMicMuted!==true&&audio.stats().ready&&requests>0&&nativeAudio.isCurrentAudioInputTrackLive()===true){
+      state.audioAt=Date.now();state.playbackMicRequests=requests;audio.play();
      }
     },25);
     try{
@@ -94,9 +100,10 @@ async function prepare(page,wav,phone,onState){
       window.require('WAWebWamEnumLobbyEntryPointType').LOBBY_ENTRY_POINT_TYPE.NOT_OPENED,null,{entryTrust:'user_gesture'});
      void Promise.resolve(launch).catch(()=>{setupFailed=true;});
      while(Date.now()-began<60000){
-      playbackDone=audio.stats().completedAt>0&&Date.now()-audio.stats().completedAt>=250;
-      if(playbackDone)break;
-      if(state.answerAt&&!state.audioAt&&Date.now()-state.answerAt>2000){audioFailed=true;break;}
+      if(state.answerAt&&!state.audioAt&&!state.playbackReady)state.playbackReady=await nativeAudio.waitForPlaybackStart(100)===true;
+      playbackDone=audio.stats().completedAt>0&&Date.now()-audio.stats().completedAt>=1000;
+      if(state.audioIssue||playbackDone)break;
+      if(state.answerAt&&!state.audioAt&&Date.now()-state.answerAt>5000){audioFailed=true;state.audioIssue='NATIVE_AUDIO_NOT_READY';break;}
       if(state.callId&&!ongoing())break;
       if(setupFailed&&!state.callId)break;
       if(!state.answerAt&&Date.now()-began>=35000){timeout=true;break;}
@@ -107,12 +114,15 @@ async function prepare(page,wav,phone,onState){
      const status=state.answerAt?'ANSWERED':setupFailed||state.accepted||ended?.callFailedReason?'FAILED':mapping[observed]||(timeout&&state.callId?'NO_ANSWER':'UNKNOWN');
      const stats=audio.stats();
      audioFailed=audioFailed||!!state.answerAt&&(!state.audioAt||stats.voiceFrames===0||state.credibleSignal===false);
-     const playback=state.answerAt?(audioFailed?'FAILED':playbackDone?'COMPLETE':'INTERRUPTED'):'UNKNOWN';
+     // Local buffer completion cannot prove delivery after a native capture restart.
+     const restarted=state.audioAt&&window.__lgPickingMicrophone.stats().nativeStreamRequests!==state.playbackMicRequests;
+     if(restarted)state.audioIssue='NATIVE_CAPTURE_RESTART';
+     const playback=state.answerAt?(state.audioAt&&state.audioIssue?'INTERRUPTED':audioFailed?'FAILED':playbackDone?'COMPLETE':'INTERRUPTED'):'UNKNOWN';
      const nativeAudioClocks=window.__lgPickingAudioClock?.stats(),nativeMicrophone=window.__lgPickingMicrophone?.stats();
      state.finished=true;
      await endOwned();report(status,{ended:true,playback});
      return {status,playback,answered:!!state.answerAt,accepted:state.accepted,callStates:state.callStates,credibleSignal:state.credibleSignal,nativeAudioClocks,nativeMicrophone,
-      observedOutcome:observed,audioFailed,audioStream:audio.stats(),micMutedAtAnswer:state.micMutedAtAnswer,audioStarted:!!state.audioAt,answerToAudioMs:state.audioAt?state.audioAt-state.answerAt:null,
+      observedOutcome:observed,audioFailed,audioIssue:state.audioIssue,nativePlaybackReady:state.playbackReady,audioStream:audio.stats(),micMutedAtAnswer:state.micMutedAtAnswer,audioStarted:!!state.audioAt,answerToAudioMs:state.audioAt?state.audioAt-state.answerAt:null,
       callFields:ended?.id===state.callId?Object.keys(ended).filter(k=>!/peer|jid|contact|participant|phone/i.test(k)):[]};
     }finally{clearInterval(observer);state.finished=true;try{await endOwned();}finally{await restore();}}
    }

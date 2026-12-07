@@ -13,10 +13,12 @@ function audio(){const n=24000,b=Buffer.alloc(44+n*2);b.write('RIFF');b.writeUIn
    window.originalMedia=media.getUserMedia;window.originalAudioContext=window.AudioContext;
    const discovery={findMicrophone:async()=>({missingReason:'no-device',selectedDeviceId:null})},bridge={frontendSendAndReceive:()=>{throw Error('Physical capture forbidden');}};
    window.originalDiscovery=discovery.findMicrophone;window.originalCapture=bridge.frontendSendAndReceive;
+   const devices={applyPreferredAudioOutputSink:async()=>{throw Error('Physical device enumeration must not run for owned audio');}};
+   window.originalOutput=devices.applyPreferredAudioOutputSink;
    const modules={
-    WAWebCallCollection:collection,WAGetUserMedia:media,WAWebVoipSilentCapture:discovery,WAWebBackendApi:bridge,
+    WAWebCallCollection:collection,WAGetUserMedia:media,WAWebVoipSilentCapture:discovery,WAWebBackendApi:bridge,WAWebAudioDeviceManager:devices,
     WAWebVoipMicrophoneInputState:{getMicrophoneInputHasCredibleSignal:()=>window.testCredible!==false},
-    WAWebVoipAudioCaptureAndPlayback:{isCurrentAudioInputTrackLive:()=>collection.isInConnectedCall&&window.testResult.syntheticTracks===1},
+    WAWebVoipAudioCaptureAndPlayback:{isCurrentAudioInputTrackLive:()=>collection.isInConnectedCall&&window.testResult.syntheticTracks===1,waitForPlaybackStart:async()=>window.testPlaybackReady!==false},
     WAWebQueryExistsJob:{queryPhoneExists:async phone=>({wid:{_serialized:phone+'@c.us',user:phone}})},
     WAWebVoipStackInterface:{getVoipStackInterface:async()=>({endCall:async id=>{if(collection.lastActiveCall?.id!==id)throw Error('Wrong call ended');window.testResult.ends++;collection.lastEndedCall=collection.lastActiveCall;collection.lastActiveCall=null;collection.isInConnectedCall=false;}})},
     WAWebWamEnumCallTermReason:{CALL_TERM_REASON:{ENDED_BY_USER:1}},
@@ -32,12 +34,15 @@ function audio(){const n=24000,b=Buffer.alloc(44+n*2);b.write('RIFF');b.writeUIn
       return;
      }
      setTimeout(()=>{collection.isInConnectedCall=true;},50);
+     if(window.testRestart)setTimeout(()=>{void bridge.frontendSendAndReceive('voipAcquireMediaStream',{type:'microphone'});},400);
+     if(window.testDelayedReady)setTimeout(()=>{window.testPlaybackReady=true;},600);
     }}
    };
    window.require=n=>modules[n];
   });
   const states=[],prepared=await t.prepare(page,audio(),'+393331234567',async s=>states.push(s));
-  assert.equal(await page.evaluate(async()=>{const c=new AudioContext();await c.setSinkId('');const silent=c.sinkId?.type==='none';await c.close();return silent;}),true);
+  assert.equal(await page.evaluate(async()=>{const c=new AudioContext();await c.setSinkId('');const routed=await window.require('WAWebAudioDeviceManager').applyPreferredAudioOutputSink(c,'regression-no-preference');const silent=c.sinkId?.type==='none';await c.close();return routed&&silent;}),true);
+  await assert.rejects(page.evaluate(()=>window.require('WAWebAudioDeviceManager').applyPreferredAudioOutputSink({setSinkId(){}})),/Physical device enumeration/);
   await assert.rejects(page.evaluate(g=>window.__lgPickingCall.start(g),{expiresAt:Date.now()-1,kind:'TEST'}),/EXPIRED/);
   assert.equal((await page.evaluate(()=>window.testResult)).calls,0);
   const result=await page.evaluate(g=>window.__lgPickingCall.start(g),{expiresAt:Date.now()+5000,kind:'TEST'});
@@ -46,7 +51,7 @@ function audio(){const n=24000,b=Buffer.alloc(44+n*2);b.write('RIFF');b.writeUIn
   assert.equal(await page.evaluate(()=>window.require('WAGetUserMedia').getUserMedia===window.originalMedia),true);
   assert.ok(states.some(x=>x.status==='ANSWERED'&&x.ended&&x.playback==='COMPLETE'));
   await t.close(page,prepared);
-  assert.equal(await page.evaluate(()=>window.AudioContext===window.originalAudioContext&&!window.__lgPickingAudioClock&&!window.__lgPickingMicrophone&&window.require('WAWebVoipSilentCapture').findMicrophone===window.originalDiscovery&&window.require('WAWebBackendApi').frontendSendAndReceive===window.originalCapture),true);
+  assert.equal(await page.evaluate(()=>window.AudioContext===window.originalAudioContext&&!window.__lgPickingAudioClock&&!window.__lgPickingMicrophone&&window.require('WAWebVoipSilentCapture').findMicrophone===window.originalDiscovery&&window.require('WAWebBackendApi').frontendSendAndReceive===window.originalCapture&&window.require('WAWebAudioDeviceManager').applyPreferredAudioOutputSink===window.originalOutput),true);
   for(const [result,accepted,status] of [[2,false,'NO_ANSWER'],[4,false,'REJECTED'],[2,true,'FAILED'],[7,false,'FAILED']]){
    await page.evaluate(o=>{window.testOutcome=o;},{result,accepted});
    const next=await t.prepare(page,audio(),'+393331234567',async()=>{});
@@ -57,9 +62,23 @@ function audio(){const n=24000,b=Buffer.alloc(44+n*2);b.write('RIFF');b.writeUIn
   const silent=await t.prepare(page,audio(),'+393331234567',async()=>{});
   const failure=await page.evaluate(g=>window.__lgPickingCall.start(g),{expiresAt:Date.now()+5000,kind:'TEST'});
   assert.equal(failure.playback,'FAILED');await t.close(page,silent);
+  await page.evaluate(()=>{window.testCredible=true;window.testRestart=true;});
+  const restart=await t.prepare(page,audio(),'+393331234567',async()=>{});
+  const interrupted=await page.evaluate(g=>window.__lgPickingCall.start(g),{expiresAt:Date.now()+5000,kind:'TEST'});
+  assert.equal(interrupted.status,'ANSWERED');assert.equal(interrupted.playback,'INTERRUPTED');assert.equal(interrupted.audioIssue,'NATIVE_CAPTURE_RESTART');
+  await t.close(page,restart);
+  await page.evaluate(()=>{window.testRestart=false;window.testDelayedReady=true;window.testPlaybackReady=false;});
+  const delayed=await t.prepare(page,audio(),'+393331234567',async()=>{});
+  const waited=await page.evaluate(g=>window.__lgPickingCall.start(g),{expiresAt:Date.now()+5000,kind:'TEST'});
+  assert.equal(waited.playback,'COMPLETE');assert.ok(waited.answerToAudioMs>=400);await t.close(page,delayed);
+  await page.evaluate(()=>{window.testDelayedReady=false;window.testPlaybackReady=false;});
+  const blocked=await t.prepare(page,audio(),'+393331234567',async()=>{});
+  const notReady=await page.evaluate(g=>window.__lgPickingCall.start(g),{expiresAt:Date.now()+5000,kind:'TEST'});
+  assert.equal(notReady.playback,'FAILED');assert.equal(notReady.audioStarted,false);assert.equal(notReady.audioIssue,'NATIVE_AUDIO_NOT_READY');await t.close(page,blocked);
+  const beforeForeign=(await page.evaluate(()=>window.testResult)).ends;
   await page.evaluate(()=>{window.require('WAWebCallCollection').lastActiveCall={id:'someone-else',getState:()=>3};});
   await assert.rejects(t.prepare(page,audio(),'+393331234567',async()=>{}),/BUSY/);
-  assert.equal((await page.evaluate(()=>window.testResult)).ends,2);
-  console.log('PASS: preload before dial, expired grant blocked, synthetic-only microphone, confirmed answer and native signal, silent sink and cleanup, native outcomes, unrelated call protected');
+  assert.equal((await page.evaluate(()=>window.testResult)).ends,beforeForeign);
+  console.log('PASS: output device enumeration bypassed for owned silent sink; foreign output untouched; native playback readiness gates speech; native restart marked interrupted; delayed and failed output tested; grants, outcomes, cleanup and foreign calls protected');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
