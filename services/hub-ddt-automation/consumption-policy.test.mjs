@@ -25,3 +25,5 @@ test('manual completion without discharge creates no movement',()=>{const r=plan
 test('agent warehouse continues to discharge finished products only',()=>{const c=confirmed();c.finishedInventoryMovements=[{code:'ITEM',qty:31,type:'IN'}];const r=plan({...ddt,warehouse:'Magazzino agenti'},c);assert.equal(r.ok,true);assert.equal(r.movements.length,1);assert.equal(r.movements[0].collection,'finishedInventoryMovements');assert.equal(r.movements[0].data.qty,30);});
 test('returns, missing codes and nonintegral piece counts remain blocked',()=>{for(const row of [{code:'ITEM',qty:-1,uom:'pz'},{code:'',qty:30,uom:'pz'},{code:'ITEM',qty:1.5,uom:'pz'}])assert.equal(plan({...ddt,rows:[row]},confirmed()).ok,false);});
 export {bom,ddt,context,policy,confirmed};
+
+test('approved components cannot be silently skipped after configuration changes',()=>{for(const modify of [c=>c.products=c.products.filter(p=>p.code!=='BOX'),c=>c.finishedProducts.push({code:'BOX',uom:'pz'}),c=>c.categories[0].macro='finished']){const c=confirmed();modify(c);assert.equal(plan(ddt,c).ok,false);}});
