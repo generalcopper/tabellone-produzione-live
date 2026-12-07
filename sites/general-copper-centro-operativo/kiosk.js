@@ -166,7 +166,7 @@
     '<div class="k-state"><span class="k-mood"><i></i><span data-bind="moodLabel">IN ATTESA</span></span>' +
     '<h1 class="k-headline" data-bind="headline">In attesa del registro Hub</h1><p class="k-sub" data-bind="sub"></p><ul class="k-reasons" data-reasons></ul></div>' +
     '</section>' +
-    '<section class="k-feed" aria-label="Messaggi per il presidente"><header class="k-feed-head"><h2>' + ic('pulse') + 'Per ' + PRESIDENTE + '</h2><span>Assistente General Copper · sola lettura</span></header>' +
+    '<section class="k-feed" aria-label="Messaggi per il presidente"><header class="k-feed-head"><h2>' + ic('pulse') + 'Per ' + PRESIDENTE + '</h2><span>Assistente General Copper</span></header>' +
     '<div class="k-thread" data-thread aria-live="polite"></div></section>' +
     '</div>' +
     '<footer class="k-dock">' +
