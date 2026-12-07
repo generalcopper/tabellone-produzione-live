@@ -1,5 +1,7 @@
 # Automazione Danea: DDT 1577 e codici storici
 
+**Aggiornamento successivo, ore 12:36:** i DDT storici individuati sono stati riconosciuti e rimossi dalle segnalazioni operative, con inventario conservato. Stato finale e rilascio corrente: [general-copper-ddt-history-ack-2026-12-07.md](general-copper-ddt-history-ack-2026-12-07.md). Il presente documento conserva la verifica delle regole sui 553 codici precedente a questo aggiornamento.
+
 Verifica finale del 7 dicembre 2026, ore 12:04 Europe/Rome.
 
 Il DDT 1577 è completato con **30 taniche, 30 tappi e 8 scatole**. La regola per i prossimi DDT è attiva su tutti i **553 codici** presenti nello storico: 539 conservano il metodo di conteggio precedente; 14 prodotti equivalenti da 5 litri usano il consumo fisico confermato dal titolare.
