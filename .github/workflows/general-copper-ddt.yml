@@ -1,29 +1,48 @@
-name: Audit General Copper DDT worker
+name: Verify General Copper DDT recovery
 on:
   push:
     branches: [codex/general-copper-ddt-20261207]
-    paths: ['scripts/audit-ddt-live.py', '.github/workflows/general-copper-ddt.yml']
+    paths: ['services/hub-ddt-automation/**', 'services/hub-ddt-automation-baseline/**', 'scripts/check-live-ddt.mjs', '.github/workflows/general-copper-ddt.yml']
 permissions:
   contents: read
 jobs:
-  audit:
+  verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v6
         with:
-          python-version: '3.12'
-      - run: python -m pip install google-auth requests
+          node-version: 22
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          install_components: cloud-firestore-emulator
+      - run: |
+          npm --prefix services/hub-ddt-automation ci --ignore-scripts --no-audit --no-fund
+          ln -s ../services/hub-ddt-automation/node_modules scripts/node_modules
+          ln -s ../hub-ddt-automation/node_modules services/hub-ddt-automation-baseline/node_modules
+          node --test services/hub-ddt-automation/consumption-policy.test.mjs
+      - name: Test stock transactions, concurrent deliveries and interrupted commits
+        run: |
+          gcloud emulators firestore start --host-port=127.0.0.1:8086 --project=demo-general-copper-ddt --quiet > /tmp/ddt-emulator.log 2>&1 &
+          for i in $(seq 1 50); do
+            if curl -s http://127.0.0.1:8086/ >/dev/null; then break; fi
+            sleep 1
+          done
+          FIRESTORE_EMULATOR_HOST=127.0.0.1:8086 node --test services/hub-ddt-automation/store-emulator.test.mjs
+      - name: Preserve warehouse and Picking gates
+        run: |
+          node scripts/check-ordered-warehouse.mjs
+          node --test tests/picking-home.test.cjs tests/shared-stock-owner.test.cjs tests/location-assignment.test.cjs tests/picking-bionee.test.cjs tests/located-quantity.test.cjs tests/cerea-contract.test.cjs
       - uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_TABELLONE_PRODUZIONE_LIV_E313E }}
-      - uses: google-github-actions/setup-gcloud@v2
-      - run: python scripts/audit-ddt-live.py
+      - name: Compare live planning without business writes
+        run: node scripts/check-live-ddt.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: general-copper-ddt-live-source
+          name: general-copper-ddt-verification
           path: ddt-live-proof/
           if-no-files-found: ignore
           retention-days: 7
