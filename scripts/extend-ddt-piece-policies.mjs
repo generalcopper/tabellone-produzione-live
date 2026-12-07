@@ -5,7 +5,6 @@ import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
-import {Storage} from '@google-cloud/storage';
 import {plan} from '../services/hub-ddt-automation/planner.mjs';
 import {bomSignature} from '../services/hub-ddt-automation/consumption-policy.mjs';
 import {loadPlanningContext} from '../services/hub-ddt-automation/stock-admin.mjs';
@@ -58,20 +57,21 @@ try{
  await fs.writeFile(out+'/plan.json',JSON.stringify(summary,null,2));console.log(JSON.stringify({plan:summary}));
  if(process.argv.includes('--apply')&&changes.length){
   const backupBody=Buffer.from(JSON.stringify({at,purpose:'DDT 1577 and equivalent 5 L piece products',documents:documents.map(s=>({path:s.ref.path,updateTime:s.updateTime.toDate().toISOString(),data:s.data()})),proposedPolicy:policy}));
-  const digest=sha(backupBody),bucket='hub-inventario-backups-537555699968',object='recovery/2026-12-07-ddt-1577/'+digest+'.json';
-  const file=new Storage({projectId:PROJECT}).bucket(bucket).file(object);
-  await file.save(backupBody,{resumable:false,preconditionOpts:{ifGenerationMatch:0},metadata:{contentType:'application/json'}});
-  const [metadata]=await file.getMetadata(),[readback]=await file.download();assert.equal(sha(readback),digest);
-  policy.backup={bucket,object,generation:metadata.generation,sha256:digest};
+  assert(backupBody.length<700000,'Backup exceeds guarded document size');
+  const digest=sha(backupBody),backupRef=org.collection('hubDdtConfigurationBackups').doc('ddt1577_'+digest);
+  policy.backup={firestorePath:backupRef.path,sha256:digest};
   await db.runTransaction(async tx=>{
-   const current=await tx.getAll(...documents.map(s=>s.ref));
+   const current=await tx.getAll(...documents.map(s=>s.ref),backupRef);
    for(let i=0;i<documents.length;i++){
     // The control heartbeat can advance; its safety settings must remain enabled.
     if(i===3){const c=current[i].data();assert(c.autoEnabled&&c.importEnabled&&c.workerOwnsDdt&&c.stockSafetyValidated);continue;}
     assert(current[i].updateTime.isEqual(documents[i].updateTime),'Concurrent configuration or DDT change');
    }
+   assert(!current.at(-1).exists,'Backup identity already exists');
+   tx.create(backupRef,{createdAt:at,purpose:'Before DDT 1577 packaging configuration',sha256:digest,payload:backupBody.toString('utf8')});
    for(const p of changes)tx.update(org.collection('finishedProducts').doc(p.id),{ddtConsumption:policy});
   });
+  assert.equal(sha((await backupRef.get()).data().payload),digest,'Persisted backup differs');
   const written=await db.getAll(...changes.map(p=>org.collection('finishedProducts').doc(p.id)));
   for(let i=0;i<written.length;i++){const actual=written[i].data();assert.deepEqual(actual.ddtConsumption,policy);const {id,...before}=changes[i];delete actual.ddtConsumption;assert.deepEqual(actual,before);}
   assert.deepEqual((await documents[0].ref.get()).data(),category);assert.deepEqual((await documents[2].ref.get()).data(),previous);
