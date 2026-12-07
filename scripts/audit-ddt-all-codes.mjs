@@ -1,9 +1,9 @@
 /* Read-only audit of all cached and completed DDT codes, configurations and recorded movements. */
 import fs from 'node:fs/promises';
-import {initializeApp,deleteApp} from 'firebase-admin/app';
-import {getFirestore} from 'firebase-admin/firestore';
+import {deleteApp} from 'firebase-admin/app';
+import {openDdtAdminSession} from './ddt-admin-session.mjs';
 import {plan} from '../services/hub-ddt-automation/planner.mjs';
-const app=initializeApp({projectId:'tabellone-produzione-liv-e313e'}),db=getFirestore(app),org=db.doc('orgs/generalcopper');
+const {app,db}=openDdtAdminSession(),org=db.doc('orgs/generalcopper');
 const norm=x=>String(x||'').trim().toLowerCase();
 const out='ddt-piece-proof';await fs.mkdir(out,{recursive:true});
 try{

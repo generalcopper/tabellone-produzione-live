@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {initializeApp,deleteApp} from 'firebase-admin/app';
-import {getFirestore} from 'firebase-admin/firestore';
+import {deleteApp} from 'firebase-admin/app';
+import {openDdtAdminSession} from './ddt-admin-session.mjs';
 import {plan} from '../services/hub-ddt-automation/planner.mjs';
 import {bomSignature} from '../services/hub-ddt-automation/consumption-policy.mjs';
 import {loadPlanningContext} from '../services/hub-ddt-automation/stock-admin.mjs';
@@ -13,7 +13,7 @@ const CATEGORY='tanica_5_kg',BOM='de01a06e0740e74749ba6a24667239b08538aeb690efbc
 const CODES=['MC-VF19-HNP8','T0-99LV-KY56','Z0-TTHP-C66I','PQ-JW6N-PLGS','LY-SPL6-D7GC','NQ-XPXE-I9ZD','CA-7ZGE-10GH','3B-UVRR-6WJR','CAOFLOW5LT','ZEOFLOW5L','neem5bionee','CC-2MYL-CX9E','WK-GHZT-KBX3','WO-SG25-B6GO'];
 const COMPONENTS=[{code:'S63570017',qty:.25,uom:'pz',rounding:'ceil'},{code:'05020067',qty:1,uom:'pz',rounding:'exact'},{code:'61210068',qty:1,uom:'pz',rounding:'exact'}];
 const norm=x=>String(x||'').trim().toLowerCase(),sha=x=>createHash('sha256').update(x).digest('hex');
-const app=initializeApp({projectId:PROJECT}),db=getFirestore(app),org=db.doc('orgs/generalcopper');
+const {app,db}=openDdtAdminSession(),org=db.doc('orgs/generalcopper');
 const out='ddt-piece-proof';await fs.mkdir(out,{recursive:true});
 if(process.env.FIRESTORE_EMULATOR_HOST)throw Error('Live configuration cannot run on emulator');
 try{
