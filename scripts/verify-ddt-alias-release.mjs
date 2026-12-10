@@ -1,0 +1,25 @@
+import fs from 'node:fs/promises';import assert from 'node:assert/strict';import {execFileSync} from 'node:child_process';
+import {deleteApp} from 'firebase-admin/app';import {openDdtAdminSession} from './ddt-admin-session.mjs';import {digest} from '../services/hub-ddt-automation/planner.mjs';
+const {app,db}=openDdtAdminSession(),org=db.doc('orgs/generalcopper'),key='1582__2026-12-10',account=process.env.GC_DDT_GCLOUD_ACCOUNT;
+const token=execFileSync('gcloud',['auth','print-access-token','--account='+account],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+const api=async(url,body)=>{const r=await fetch(url,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw Error('Cloud API HTTP '+r.status);return r.json();};
+const pause=()=>new Promise(r=>setTimeout(r,2000)),doneRef=org.collection('daneaDdtCompleted').doc(key),control=org.collection('hubDdtAutomation').doc('main');
+async function snapshot(){const names=['daneaDdtCompleted','inventoryMovements','finishedInventoryMovements','hubDdtOperations','hubDdtState'];const snaps=await Promise.all(names.map(n=>org.collection(n).get()));return Object.fromEntries(names.map((n,i)=>[n,snaps[i].docs.map(d=>({id:d.id,...d.data()}))]));}
+try{
+ const service=await api('https://run.googleapis.com/v2/projects/tabellone-produzione-liv-e313e/locations/europe-west8/services/hub-ddt-automation');assert(service.latestReadyRevision.endsWith('/hub-ddt-automation-alias-ca302ce20a'));assert.equal(service.trafficStatuses.filter(t=>t.revision==='hub-ddt-automation-alias-ca302ce20a').reduce((n,t)=>n+t.percent,0),100);
+ const origins=new Set([service.uri,...service.urls||[]]),jobs=await api('https://cloudscheduler.googleapis.com/v1/projects/tabellone-produzione-liv-e313e/locations/europe-west8/jobs?pageSize=500');const matching=jobs.jobs.filter(j=>[...origins].some(url=>j.httpTarget?.uri===url+'/scheduled'));assert.equal(matching.length,1);assert.equal(matching[0].state,'ENABLED');const run=()=>api('https://cloudscheduler.googleapis.com/v1/'+matching[0].name+':run',{});
+ if(!(await doneRef.get()).exists){await run();console.log(JSON.stringify({normalSchedulerCycleRequested:true}));for(let i=0;i<60&&!(await doneRef.get()).exists;i++)await pause();}
+ const first=(await doneRef.get()).data();assert(first?.autoDischarge,'Automatic completion not observed');console.log(JSON.stringify({completed:key,movementCount:first.movementIds.length,operationId:first.operationId}));
+ const beforeCycle=(await control.get()).data().lastCheckedAt;await run();let cfg;
+ for(let i=0;i<60;i++){cfg=(await control.get()).data();if(!cfg.lastCheckedAt.isEqual(beforeCycle))break;await pause();}assert(!cfg.lastCheckedAt.isEqual(beforeCycle),'Repeated normal cycle not observed');assert.deepEqual((await doneRef.get()).data(),first,'Completion changed after retry');
+ const after=await snapshot(),baseline=JSON.parse(await fs.readFile('/tmp/gc-ddt-alias-before.json','utf8')),changed=[];
+ for(const [oldName,newName]of [['completed','daneaDdtCompleted'],['movements','inventoryMovements'],['finishedMovements','finishedInventoryMovements'],['operations','hubDdtOperations']]){const map=new Map(after[newName].map(r=>[r.id,digest(r)]));for(const [id,hash]of Object.entries(baseline[oldName]))if(map.get(id)!==hash)changed.push({collection:newName,id});}
+ assert.deepEqual(changed,[],'Previously existing records changed during release');
+ const history=after.hubDdtState.filter(s=>s.status==='historical');assert.deepEqual(Object.fromEntries(history.map(r=>[r.id,digest(r)])),baseline.historical,'Historical acknowledgements changed');
+ const moves=after.inventoryMovements.filter(m=>m.daneaDdtKey===key);assert.equal(moves.length,4);assert.deepEqual(moves.map(m=>m.id).sort(),[...first.movementIds].sort());assert(moves.every(m=>m.operationId===first.operationId&&m.type==='OUT'));assert.equal(after.hubDdtOperations.filter(o=>o.key===key).length,1);
+ const totals=Object.fromEntries(moves.map(m=>[m.code,m.qty]));assert.deepEqual(totals,{'2EA010/0':364,S63570014:910,'41790401':86,'43865101':824});
+ const active=after.hubDdtState.filter(s=>['pending','blocked','review','reopened'].includes(s.status)).map(s=>({key:s.key,status:s.status,reason:s.reason}));
+ const proof={at:new Date().toISOString(),revision:service.latestReadyRevision.split('/').at(-1),key,status:after.hubDdtState.find(s=>s.key===key).status,completedAt:first.createdAt.toDate(),movements:moves.map(m=>({code:m.code,qty:m.qty,uom:m.uom,warehouse:m.warehouse,bomCode:m.daneaBomCode,alias:m.daneaAlias})),operations:1,repeatedSchedulerCycleNoDuplicates:true,allPreviousRecordsUnchanged:true,historicalBypassed:history.length,lastCheckedAt:cfg.lastCheckedAt.toDate(),lastError:cfg.lastError,remaining:active};
+ assert.equal(proof.status,'completed');assert.equal(proof.lastError,null);assert.equal(active.length,0);
+ await fs.writeFile('docs/releases/hub-ddt-alias-2026-12-10/final-verification.json',JSON.stringify(proof,null,2));console.log(JSON.stringify(proof,null,2));
+}finally{await db.terminate();await deleteApp(app);}

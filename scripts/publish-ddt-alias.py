@@ -48,8 +48,8 @@ SOURCE=pathlib.Path(os.environ.get('DDT_SOURCE_DIR',ROOT.parent/'services'/'hub-
 runtime=['planner.mjs','consumption-policy.mjs','shared-alias.mjs']
 tests=['consumption-policy.test.mjs','historical-policy.test.mjs','shared-alias.test.mjs']
 files={name:(SOURCE/name).read_bytes() for name in runtime+tests}
-expected={name:hashlib.sha256(subprocess.check_output(['git','show',sha+':services/hub-ddt-automation/'+name])).hexdigest()for name in files}
-assert {name:hashlib.sha256(body).hexdigest()for name,body in files.items()}==expected,'Source differs from committed and tested candidate'
+source_hashes={name:hashlib.sha256(subprocess.check_output(['git','show',sha+':services/hub-ddt-automation/'+name])).hexdigest()for name in files}
+assert {name:hashlib.sha256(body).hexdigest()for name,body in files.items()}==source_hashes,'Source differs from committed and tested candidate'
 baseline={'planner.mjs':'4e4c35fe0251cd78dd8bbcecda0e4a6157105afe7bc18bf78f7e9385ea29df61','consumption-policy.mjs':'09306180f3fa842ad4dc0e2fb8c15221f352c631e01d4f22184b3c4c8dea9a59','store.mjs':'c04fee1187bfed554b34a6758bea9c2c2abf61f015d487c939b90802f4f7fbed'}
 checks=' '.join("'"+value+'  /app/'+name+"'"for name,value in baseline.items())
 docker='FROM '+BASE_IMAGE+' AS verified\nRUN printf \'%s\\n\' '+checks+' | sha256sum -c -\nCOPY '+' '.join(files)+' /app/\nRUN cd /app && node --test '+' '.join(tests)+'\nFROM '+BASE_IMAGE+'\n'
@@ -90,5 +90,5 @@ for path,expected in [('/health',200),('/status',401),('/internal/control-center
 latest=call(NAME);assert latest['etag']==candidate['etag'],'Concurrent deployment before activation'
 op=call(NAME+'?updateMask=traffic','PATCH',{'name':NAME,'etag':latest['etag'],'traffic':[{'type':'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION','revision':revision,'percent':100}]});wait_op(op)
 after=call(NAME);assert same_config(before,after);assert sum(t.get('percent',0)for t in after['trafficStatuses']if t.get('revision')==revision)==100
-proof={'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'baseline':BASE_REV,'baselineImage':BASE_IMAGE,'revision':revision,'image':image,'environmentAndSettingsPreserved':True,'changedFiles':runtime,'sourceSha':sha,'candidateHashes':expected,'businessConfigurationWrites':0,'inventoryWritesFromDeployment':0,'policyActivation':'normal scheduler uses existing dashboard shared aliases; no product, BOM or stock adjustments' ,'checks':checks,'traffic':after['trafficStatuses']}
+proof={'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'baseline':BASE_REV,'baselineImage':BASE_IMAGE,'revision':revision,'image':image,'environmentAndSettingsPreserved':True,'changedFiles':runtime,'sourceSha':sha,'candidateHashes':source_hashes,'businessConfigurationWrites':0,'inventoryWritesFromDeployment':0,'policyActivation':'normal scheduler uses existing dashboard shared aliases; no product, BOM or stock adjustments' ,'checks':checks,'traffic':after['trafficStatuses']}
 (OUT/'runtime-deployment.json').write_text(json.dumps(proof,indent=2));print(json.dumps(proof))
