@@ -66,6 +66,21 @@ test('store contract against Firestore emulator',{timeout:90000},async t=>{
   assert.equal((await store.col('inventoryMovements').get()).size,0);assert.equal((await doc('daneaDdtCompleted').get()).exists,false);assert.equal((await db.doc(PROTOCOL).get()).data().revision,0);
   assert.equal((await store.complete(ddt.key,{automatic:true})).ok,true);assert.equal((await store.col('inventoryMovements').get()).size,3);
  });
+ await t.test('alias fallback commits once under repeated concurrent deliveries',async()=>{
+  await seed();
+  const context={inventoryMovements:[{code:'BOX',qty:2,type:'IN',warehouse:'cerea',customer:'Owner'},{code:'OTHERBOX',qty:10,type:'IN',warehouse:'concamarise',customer:'Other owner'},...['CAP','CAN'].map(code=>({code,qty:100,type:'IN',warehouse:'cerea',customer:'Owner'}))],finishedInventoryMovements:[]};
+  const b=db.batch();b.update(store.col('products').doc('BOX'),{alias:'Shared boxes',uom:'pz'});b.set(store.col('products').doc('OTHERBOX'),{code:'OTHERBOX',alias:'Shared boxes',uom:'pz',category:'pack'});for(const [id,value]of buildBalances(context))b.set(db.collection(BALANCES).doc(id),value);await b.commit();
+  const results=await Promise.all(Array.from({length:6},()=>store.complete(ddt.key,{automatic:true})));
+  assert.equal(results.filter(x=>x.alreadyCompleted).length,5);
+  const m=await store.col('inventoryMovements').get();assert.equal(m.size,4);assert.deepEqual(Object.fromEntries(m.docs.map(d=>[d.data().code,d.data().qty])),{BOX:2,OTHERBOX:6,CAP:30,CAN:30});
+  const done=(await doc('daneaDdtCompleted').get()).data();assert.equal(done.movementIds.length,4);assert.equal(done.allocations.find(a=>a.code==='OTHERBOX').bomCode,'BOX');assert.equal((await store.col('hubDdtOperations').get()).size,1);
+  for(const x of (await db.collection(BALANCES).get()).docs){if(x.data().code==='BOX')assert.equal(x.data().quantityMilli,0);if(x.data().code==='OTHERBOX')assert.equal(x.data().quantityMilli,4000);}
+ });
+ await t.test('concurrent DDTs share alias stock without overdrawing or partial writes',async()=>{
+  await seed();const context={inventoryMovements:[{code:'BOX',qty:2,type:'IN',warehouse:'cerea',customer:'Owner'},{code:'OTHERBOX',qty:10,type:'IN',warehouse:'concamarise',customer:'Other owner'},...['CAP','CAN'].map(code=>({code,qty:100,type:'IN',warehouse:'cerea',customer:'Owner'}))],finishedInventoryMovements:[]};
+  const b=db.batch();b.update(store.col('products').doc('BOX'),{alias:'Shared boxes',uom:'pz'});b.set(store.col('products').doc('OTHERBOX'),{code:'OTHERBOX',alias:'Shared boxes',uom:'pz',category:'pack'});for(const [id,value]of buildBalances(context))b.set(db.collection(BALANCES).doc(id),value);const key='2__2026-12-07';b.set(store.col('daneaDdts').doc(key),{...ddt,key,number:'2'});b.set(store.col('hubDdtState').doc(key),{key,status:'pending'});await b.commit();
+  const r=await Promise.all([store.complete(ddt.key,{automatic:true}),store.complete(key,{automatic:true})]);assert.equal(r.filter(x=>x.ok).length,1);assert.equal(r.filter(x=>x.reason==='Giacenza insufficiente').length,1);assert.equal((await store.col('inventoryMovements').get()).size,4);assert.equal((await store.col('hubDdtOperations').get()).size,1);
+ });
  await t.test('old or changed source and historical review cannot be forced automatically',async()=>{
   await seed();await doc('hubDdtState').update({status:'review',reason:'historical review'});assert.equal((await store.complete(ddt.key,{automatic:true})).ok,false);
   await doc('hubDdtState').update({status:'pending'});await store.control.update({'source.exportedAt':'2000-01-01T00:00:00Z'});assert.equal((await store.complete(ddt.key,{automatic:true})).ok,false);

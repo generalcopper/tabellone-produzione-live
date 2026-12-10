@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {compQtyPerUnit} from './legacy-parser.mjs';
 import {policyFor} from './consumption-policy.mjs';
+import {sharedAliasResolver} from './shared-alias.mjs';
 export const norm=v=>String(v??'').trim().toLowerCase();
 const text=v=>String(v??'').trim();
 export const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -63,38 +64,52 @@ export function plan(ddt,{finishedProducts=[],finishedProductCategories=[],produ
     if(legacyNeeds.size)return {ok:true,movements:[],allocations:[],finishedAllocations:[],autoDischarge:true,consumptionPolicies:[...consumptionPolicies.values()]};
     return skipNoCode?{ok:true,movements:[],allocations:[],finishedAllocations:[],autoDischarge:false}:fail('Nessun movimento calcolabile');
   }
-  const stock=new Map();
+  const resolve=sharedAliasResolver(products,categories,finishedProducts);
+  const resolutions=new Map([...needs].map(([k,item])=>[k,agent?{codes:[k],alias:''}:resolve(item)]));
+  const relevant=new Set([...resolutions.values()].flatMap(r=>r.codes)),stock=new Map();
   for(const mv of agent?finishedInventoryMovements:inventoryMovements){
-    const k=norm(mv.code);if(!needs.has(k))continue;
+    const k=norm(mv.code);if(!relevant.has(k))continue;
     const n=Number(mv.qty);if(!Number.isSafeInteger(n))return fail('Giacenza con quantità non intera: verifica necessaria',{code:mv.code});
-    const q=Math.round(n)*(String(mv.type).toUpperCase()==='OUT'?-1:1);
+    const q=n*(String(mv.type).toUpperCase()==='OUT'?-1:1);
     const wh=agent?'prodotti_finiti':warehouse(mv.warehouse||mv.site||mv.magazzino||mv.location);
     const customer=agent?'':text(mv.customer||mv.supplierName||mv.supplier);
     const id=JSON.stringify([k,wh,norm(customer)]),old=stock.get(id)||{code:k,warehouse:wh,customer,qty:0};old.qty+=q;stock.set(id,old);
   }
+  const binsFor=k=>[...stock.values()].filter(x=>x.code===k);
+  const totalsFor=k=>new Map((agent?['prodotti_finiti']:whs).map(w=>[w,binsFor(k).filter(x=>x.warehouse===w).reduce((s,x)=>s+x.qty,0)]));
+  const availableFor=k=>[...totalsFor(k).values()].reduce((s,x)=>s+Math.max(0,x),0);
   const movements=[],allocations=[],finishedAllocations=[];
   for(const [k,item]of needs){
     const required=Math.round(item.qty);if(!Number.isSafeInteger(required)||Math.abs(item.qty-required)>1e-8)return fail('Distinta con quantità frazionaria: verifica necessaria, nessun arrotondamento',{code:item.code,requiredExact:item.qty,unit:item.uom,reasonCode:'fractional-consumption'});if(required<=0)return fail('Quantità distinta inferiore all’unità',{code:item.code});
-    const bins=[...stock.values()].filter(x=>x.code===k);let remaining=required;
-    const totals=new Map((agent?['prodotti_finiti']:whs).map(w=>[w,bins.filter(x=>x.warehouse===w).reduce((s,x)=>s+x.qty,0)]));
-    const available=[...totals.values()].reduce((s,x)=>s+Math.max(0,x),0);
-    if(available<required)return fail('Giacenza insufficiente',{code:item.code,required,available});
-    const byWarehouse={cerea:0,concamarise:0,prisma:0};
-    for(const [wh,total]of [...totals].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]))){
-      let quota=Math.min(remaining,Math.max(0,total));
-      // Respect each owner's stock instead of attributing the entire warehouse to one supplier.
-      for(const bin of bins.filter(x=>x.warehouse===wh&&x.qty>0).sort((a,b)=>b.qty-a.qty||a.customer.localeCompare(b.customer))){
-        const qty=Math.min(quota,bin.qty);if(!qty)continue;
-        const mv={type:'OUT',code:item.code,item:item.name,uom:item.uom,qtyRaw:`${qty} ${item.uom}`.trim(),qty,date:ddt.date,source:'DaneaXML',warehouse:wh,docType:'DDT',docNum:ddt.number,docDateRaw:ddt.date,daneaDdtKey:ddt.key,note:`Scarico ${agent?'prodotti finiti':'componenti'} per DDT ${ddt.number} del ${ddt.date} (DaneaXML)`};
-        if(!agent){mv.customer=bin.customer;mv.rawText='';byWarehouse[wh]+=qty;}
-        movements.push({collection:agent?'finishedInventoryMovements':'inventoryMovements',data:mv});
-        bin.qty-=qty;quota-=qty;remaining-=qty;if(!quota)break;
-      }
+    const resolved=resolutions.get(k),available=resolved.codes.reduce((s,c)=>s+availableFor(c),0);
+    if(available<required)return fail('Giacenza insufficiente',{code:item.code,required,available,...(resolved.alias?{unit:item.uom,alias:resolved.alias,codes:resolved.codes.map(c=>prods.get(c).code)}:{})});
+    // Keep the BOM code first, then use equivalent codes with the most stock.
+    const codes=[k,...resolved.codes.filter(c=>c!==k).sort((a,b)=>availableFor(b)-availableFor(a)||a.localeCompare(b))];
+    let remaining=required;
+    for(const stockCode of codes){
       if(!remaining)break;
+      const bins=binsFor(stockCode),totals=totalsFor(stockCode),byWarehouse={cerea:0,concamarise:0,prisma:0};
+      const code=stockCode===k?item.code:prods.get(stockCode).code;
+      const name=stockCode===k?item.name:text(prods.get(stockCode).name||resolved.alias||code);
+      let allocated=0;
+      for(const [wh,total]of [...totals].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]))){
+        let quota=Math.min(remaining,Math.max(0,total));
+        for(const bin of bins.filter(x=>x.warehouse===wh&&x.qty>0).sort((a,b)=>b.qty-a.qty||a.customer.localeCompare(b.customer))){
+          const qty=Math.min(quota,bin.qty);if(!qty)continue;
+          const mv={type:'OUT',code,item:name,uom:item.uom,qtyRaw:`${qty} ${item.uom}`.trim(),qty,date:ddt.date,source:'DaneaXML',warehouse:wh,docType:'DDT',docNum:ddt.number,docDateRaw:ddt.date,daneaDdtKey:ddt.key,note:`Scarico ${agent?'prodotti finiti':'componenti'} per DDT ${ddt.number} del ${ddt.date} (DaneaXML)`};
+          if(resolved.alias){mv.daneaBomCode=item.code;mv.daneaAlias=resolved.alias;}
+          if(!agent){mv.customer=bin.customer;mv.rawText='';byWarehouse[wh]+=qty;}
+          movements.push({collection:agent?'finishedInventoryMovements':'inventoryMovements',data:mv});
+          bin.qty-=qty;quota-=qty;remaining-=qty;allocated+=qty;if(!quota)break;
+        }
+        if(!remaining)break;
+      }
+      if(allocated){
+        const allocation={code,name,uom:item.uom,qty:allocated,...(resolved.alias?{bomCode:item.code,alias:resolved.alias}:{})};
+        if(agent)finishedAllocations.push({...allocation,warehouse:'prodotti_finiti'});else allocations.push({...allocation,byWarehouse});
+      }
     }
     if(remaining)return fail('Ripartizione giacenza da verificare',{code:item.code});
-    const allocation={code:item.code,name:item.name,uom:item.uom,qty:required};
-    if(agent)finishedAllocations.push({...allocation,warehouse:'prodotti_finiti'});else allocations.push({...allocation,byWarehouse});
   }
   if(movements.length>150)return fail('Documento troppo ampio per una conferma unica');
   return {ok:true,movements,allocations,finishedAllocations,autoDischarge:true,...(consumptionPolicies.size?{consumptionPolicies:[...consumptionPolicies.values()]}:{})};
