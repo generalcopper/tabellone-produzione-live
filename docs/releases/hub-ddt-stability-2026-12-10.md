@@ -1,0 +1,15 @@
+# Exact catalogue recovery and NUC verification — 10 December 2026
+
+The NUC display, remote access, pinned Danea session, recovery watchdog and security heartbeat were healthy. The current warning was DDT 1583: product 262LAMBERTI did not yet exist in the Hub catalogue. Its complete description and KG unit matched the validated product 262 exactly, including the 1 kg × 20 packaging. Existing shared-alias stock handling remained operational.
+
+The automatic worker now provisions missing catalogue codes only when the full source description and unit exactly match existing validated definitions and every matching definition agrees. It preserves chemical percentages, punctuation and packaging counts; it does not infer a match from code prefixes or approximate names. Missing information, incompatible units, different packaging, conflicting definitions, invalidated BOM approvals, returns, historical/review states and stale source data remain blocked. Existing catalogue records are never overwritten.
+
+Provisioning is transactional and idempotent. A new product retains its original Danea code and records the reference product, category, source document/hash, definition fingerprint and inherited policy provenance. The separate hubDdtCatalogMatches record is created in the same transaction. Normal DDT completion still uses guarded stock transactions, explicit shared aliases, deterministic operation IDs and distributed cycle leases.
+
+Runtime source commit: 5438f3e15bfac022fe31ff778b8c8cab769bb068. Revision: hub-ddt-automation-catalog-5438f3e15b. Only catalog-match.mjs, catalog-store.mjs and synchronize.mjs changed relative to the verified live alias image. Service settings, environment and Hosting were preserved. Exact matching was enabled after deployment through the backed-up catalogAutoMatch configuration; see activation.json for the backup path.
+
+Validation: 49 calculation tests and 17 Firestore emulator tests passed. Coverage includes concurrent matching and completion, the real scheduled-cycle path, repeated delivery, precommit interruption, disabled settings, stale data and ambiguous definitions. The cloud build checked baseline source hashes and reran all calculation tests.
+
+DDT 1583 completed through the normal scheduler at 2026-12-10T10:59:13.269Z (11:59 Rome): 98 kg of 2EA091/0, 245 units of S63570011 and 245 units of 43865101, all from Cerea. Exactly one product, one matching audit, one completion operation and three stock movements were created. A subsequent scheduled cycle produced no duplicates. Final balances matched ledger totals; all pre-existing catalogue, BOM, movement, completion and operation records remained unchanged. The 39 acknowledged historical cases were preserved. No pending, blocked or review DDT remained. The verified source export was 2026-12-10T10:54:02.8348417Z.
+
+Evidence is in hub-ddt-stability-2026-12-10/{planning,build,runtime-deployment,activation,final-verification}.json. The previous alias revision remains the runtime rollback point. Disabling catalogue matching does not remove existing products or completed movements; rollback must never replay stock discharge.
