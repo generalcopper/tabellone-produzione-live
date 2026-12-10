@@ -3,6 +3,7 @@ import {FieldValue} from 'firebase-admin/firestore';
 import {loadSource} from './source.mjs';
 import {parseEasyfattXml} from './legacy-parser.mjs';
 import {PROTOCOL} from './stock-admin.mjs';
+import {configureExactProducts} from './catalog-store.mjs';
 const stamp=()=>FieldValue.serverTimestamp();
 export async function acquireLease(store,now=Date.now()){
   const ref=store.col('hubDdtAutomation').doc('lease'),token=randomUUID();
@@ -40,7 +41,7 @@ export async function synchronize(store,bucket,{readSource=loadSource}={}){
       const states=await store.col('hubDdtState').where('status','in',['pending','blocked']).get();
       const list=states.docs.map(x=>x.data()).sort((a,b)=>(a.status==='pending'?0:1)-(b.status==='pending'?0:1)||(a.lastAttemptAt?.toMillis?.()||0)-(b.lastAttemptAt?.toMillis?.()||0)||String(a.key).localeCompare(String(b.key)));
       for(const s of list.filter(x=>x.status==='pending'||Date.now()-(x.lastAttemptAt?.toMillis?.()||0)>=5*60*1000||x.retryRevision!==p.revision).slice(0,20)){
-        try{const result=await store.complete(s.key,{automatic:true});if(result.ok)completed++;else blocked++;}
+        try{await configureExactProducts(store,s.key,{lease});const result=await store.complete(s.key,{automatic:true});if(result.ok)completed++;else blocked++;}
         catch(error){
           if(error.code!=null)throw error;
           await store.db.runTransaction(async tx=>{await lease.check(tx);tx.set(store.col('hubDdtState').doc(encodeURIComponent(s.key)),{key:s.key,status:'review',reason:'Scarico da verificare: '+String(error.message).slice(0,200),lastAttemptAt:stamp(),updatedAt:stamp()},{merge:true});});

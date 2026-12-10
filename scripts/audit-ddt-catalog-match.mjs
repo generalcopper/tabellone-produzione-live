@@ -1,0 +1,13 @@
+import fs from 'node:fs/promises';import assert from 'node:assert/strict';import {deleteApp} from 'firebase-admin/app';import {openDdtAdminSession} from './ddt-admin-session.mjs';import {loadPlanningContext} from '../services/hub-ddt-automation/stock-admin.mjs';import {exactCatalogMatches,matchedProduct} from '../services/hub-ddt-automation/catalog-match.mjs';import {plan,digest} from '../services/hub-ddt-automation/planner.mjs';
+const {app,db}=openDdtAdminSession(),org=db.doc('orgs/generalcopper'),key='1583__2026-12-10';
+try{
+ const ctx=await db.runTransaction(tx=>loadPlanningContext(tx,db,org),{readOnly:true}),cache=(await org.collection('daneaDdts').doc(key).get()).data();
+ const result=exactCatalogMatches(cache,ctx);assert.equal(result.matches.length,1);assert.equal(result.unmatched.length,0);const match=result.matches[0];assert.equal(match.code,'262LAMBERTI');assert.deepEqual(match.referenceCodes,['262']);assert.equal(match.categoryKey,'sacchetto_1_kg');
+ const proposed=matchedProduct(match,{at:new Date().toISOString(),sourceSha:'pending-tested-release'}),planned=plan(cache,{...ctx,finishedProducts:[...ctx.finishedProducts,proposed]});assert(planned.ok,planned.reason);
+ const snapshot={at:new Date().toISOString(),key,xmlHash:cache.xmlHash};
+ for(const c of ['daneaDdtCompleted','inventoryMovements','finishedInventoryMovements','hubDdtOperations','finishedProducts','finishedProductCategories','products','categories','hubDdtCatalogMatches']){const snap=await org.collection(c).get();snapshot[c]=Object.fromEntries(snap.docs.map(d=>[d.id,digest({id:d.id,...d.data()})]));}
+ const states=await org.collection('hubDdtState').get();snapshot.historical=Object.fromEntries(states.docs.filter(d=>d.data().status==='historical').map(d=>[d.id,digest({id:d.id,...d.data()})]));
+ assert(!snapshot.daneaDdtCompleted[key]);await fs.writeFile('/tmp/gc-ddt-catalog-before.json',JSON.stringify(snapshot));
+ const report={at:snapshot.at,key,xmlHash:cache.xmlHash,businessWrites:0,match:{code:match.code,referenceCodes:match.referenceCodes,categoryKey:match.categoryKey,definitionHash:match.definitionHash,descriptionHash:match.descriptionHash,mode:'exact-full-description-and-unit'},counts:Object.fromEntries(Object.entries(snapshot).filter(([,v])=>v&&typeof v==='object').map(([k,v])=>[k,Object.keys(v).length])),plannedMovements:planned.movements.map(m=>({code:m.data.code,qty:m.data.qty,uom:m.data.uom,warehouse:m.data.warehouse,alias:m.data.daneaAlias}))};
+ await fs.mkdir('docs/releases/hub-ddt-stability-2026-12-10',{recursive:true});await fs.writeFile('docs/releases/hub-ddt-stability-2026-12-10/planning.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
+}finally{await db.terminate();await deleteApp(app);}
