@@ -9,11 +9,12 @@ export function stockUnit(v){
 export function sharedAliasResolver(products,categories,finishedProducts){
  // Existing dashboard categories without a macro default to packaging.
  const cat=new Map(categories.map(c=>{const key=norm(c.key||c.id);return [key,norm(c.macro||c.macroGroup||c.group)||(key==='materie_prime'?'materie_prime':'imballaggi')];}));
- const finished=new Set(finishedProducts.map(p=>norm(p.code))),byCode=new Map(),groups=new Map();
+ // Explicit inventory categories remain authoritative for separately sellable packaging.
+ const byCode=new Map(),groups=new Map();
  for(const p of products){
   const code=norm(p.code);if(!code)continue;byCode.set(code,p);
   const alias=aliasKey(p.alias||p.aliasName);
-  if(!alias||finished.has(code)||!['imballaggi','materie_prime'].includes(cat.get(norm(p.category))))continue;
+  if(!alias||!['imballaggi','materie_prime'].includes(cat.get(norm(p.category))))continue;
   if(!groups.has(alias))groups.set(alias,new Map());groups.get(alias).set(code,p);
  }
  return item=>{

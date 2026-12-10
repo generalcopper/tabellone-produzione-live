@@ -81,6 +81,31 @@ test('store contract against Firestore emulator',{timeout:90000},async t=>{
   const b=db.batch();b.update(store.col('products').doc('BOX'),{alias:'Shared boxes',uom:'pz'});b.set(store.col('products').doc('OTHERBOX'),{code:'OTHERBOX',alias:'Shared boxes',uom:'pz',category:'pack'});for(const [id,value]of buildBalances(context))b.set(db.collection(BALANCES).doc(id),value);const key='2__2026-12-07';b.set(store.col('daneaDdts').doc(key),{...ddt,key,number:'2'});b.set(store.col('hubDdtState').doc(key),{key,status:'pending'});await b.commit();
   const r=await Promise.all([store.complete(ddt.key,{automatic:true}),store.complete(key,{automatic:true})]);assert.equal(r.filter(x=>x.ok).length,1);assert.equal(r.filter(x=>x.reason==='Giacenza insufficiente').length,1);assert.equal((await store.col('inventoryMovements').get()).size,4);assert.equal((await store.col('hubDdtOperations').get()).size,1);
  });
+ await t.test('two unknown products block all movements until both are configured, then repeated delivery completes once',async()=>{
+  await seed();await doc('daneaDdts').update({rows:[{code:'NEWKG',desc:'Private A',qty:12,uom:'pz'},{code:'NEWLT',desc:'Private B',qty:12,uom:'pz'}]});
+  const first=await store.complete(ddt.key,{automatic:true});assert.equal(first.ok,false);
+  assert.deepEqual((await doc('hubDdtState').get()).data().diagnostic.missingProducts.map(x=>x.code),['NEWKG','NEWLT']);
+  assert.equal((await store.col('inventoryMovements').get()).size,0);
+  const base=(await store.col('finishedProducts').doc('item').get()).data();
+  await store.col('finishedProducts').doc('newkg').create({...base,code:'NEWKG'});
+  const partial=await store.complete(ddt.key,{automatic:true});assert.equal(partial.ok,false);
+  assert.deepEqual(partial.missingProducts.map(x=>x.code),['NEWLT']);assert.equal((await store.col('inventoryMovements').get()).size,0);
+  await store.col('finishedProducts').doc('newlt').create({...base,code:'NEWLT'});
+  const results=await Promise.all(Array.from({length:6},()=>store.complete(ddt.key,{automatic:true})));
+  assert.equal(results.filter(x=>x.alreadyCompleted).length,5);
+  assert.equal((await store.col('hubDdtOperations').get()).size,1);
+  assert.deepEqual(Object.fromEntries((await store.col('inventoryMovements').get()).docs.map(d=>[d.data().code,d.data().qty])),{BOX:6,CAP:24,CAN:24});
+  assert.equal((await doc('hubDdtState').get()).data().diagnostic,null);
+  assert.deepEqual((await store.col('finishedProducts').doc('item').get()).data(),base);
+ });
+ await t.test('separately sellable packaging discharges inventory exactly once with concurrent retries',async()=>{
+  await seed();const b=db.batch();for(const c of bom)b.set(store.col('finishedProducts').doc('sellable-'+c.code),{code:c.code,categoryKey:'single'});await b.commit();
+  const results=await Promise.all(Array.from({length:6},()=>store.complete(ddt.key,{automatic:true})));
+  assert.equal(results.filter(x=>x.alreadyCompleted).length,5);
+  assert.deepEqual(Object.fromEntries((await store.col('inventoryMovements').get()).docs.map(d=>[d.data().code,d.data().qty])),{BOX:8,CAP:30,CAN:30});
+  assert.equal((await store.col('finishedInventoryMovements').get()).size,0);
+  assert.equal((await store.col('hubDdtOperations').get()).size,1);
+ });
  await t.test('old or changed source and historical review cannot be forced automatically',async()=>{
   await seed();await doc('hubDdtState').update({status:'review',reason:'historical review'});assert.equal((await store.complete(ddt.key,{automatic:true})).ok,false);
   await doc('hubDdtState').update({status:'pending'});await store.control.update({'source.exportedAt':'2000-01-01T00:00:00Z'});assert.equal((await store.complete(ddt.key,{automatic:true})).ok,false);

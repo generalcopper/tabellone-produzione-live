@@ -26,4 +26,4 @@ test('agent warehouse continues to discharge finished products only',()=>{const 
 test('returns, missing codes and nonintegral piece counts remain blocked',()=>{for(const row of [{code:'ITEM',qty:-1,uom:'pz'},{code:'',qty:30,uom:'pz'},{code:'ITEM',qty:1.5,uom:'pz'}])assert.equal(plan({...ddt,rows:[row]},confirmed()).ok,false);});
 export {bom,ddt,context,policy,confirmed};
 
-test('approved components cannot be silently skipped after configuration changes',()=>{for(const modify of [c=>c.products=c.products.filter(p=>p.code!=='BOX'),c=>c.finishedProducts.push({code:'BOX',uom:'pz'}),c=>c.categories[0].macro='finished']){const c=confirmed();modify(c);assert.equal(plan(ddt,c).ok,false);}});
+test('approved components cannot be silently skipped after configuration changes',()=>{for(const modify of [c=>c.products=c.products.filter(p=>p.code!=='BOX'),c=>{c.finishedProducts.push({code:'BOX',uom:'pz'});c.products=c.products.filter(p=>p.code!=='BOX');},c=>c.categories[0].macro='finished']){const c=confirmed();modify(c);assert.equal(plan(ddt,c).ok,false);}});

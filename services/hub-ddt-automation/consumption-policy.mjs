@@ -37,13 +37,14 @@ export function policyFor(fp,row,category,bom){
 export function blockedDetails(result,ddt){
   return {reasonCode:result.reasonCode||(result.reason.includes('frazionaria')?'fractional-consumption':result.reason==='Giacenza insufficiente'?'insufficient-stock':'needs-review'),
     requiredExact:result.requiredExact??null,unit:result.unit||'',...(result.alias?{alias:result.alias,codes:result.codes}:{}),
+    ...(result.missingProducts?.length?{missingProducts:result.missingProducts}:{}),
     documentUnits:[...new Set((ddt.rows||[]).map(r=>unit(r.uom)).filter(Boolean))].sort(),
     recovery:'retry-after-input-change',automaticRounding:false};
 }
 export function failureSignature(ddt,result,context,revision){
   // Includes only planning inputs. Never persists names or customer data in the diagnostic fingerprint.
   return hash({ddt:[ddt.key,ddt.xmlHash,ddt.rows?.map(r=>[r.code,r.qty,r.uom])],revision,
-    reason:[result.reason,result.code,result.required,result.available,result.requiredExact],
+    reason:[result.reason,result.code,result.required,result.available,result.requiredExact,result.reasonCode,result.missingProducts],
     aliasInputs:context.products.map(p=>[p.code,p.alias,p.aliasName,p.uom,p.um,p.category]),rawCategories:context.categories.map(c=>[c.key||c.id,c.macro]),
     products:context.finishedProducts.map(p=>[p.code,p.uom,p.categoryKey,p.components,p.bom,p.distintaBase,p.ddtConsumption]),
     categories:context.finishedProductCategories.map(c=>[c.key||c.id,c.bom,c.components,c.distintaBase])});

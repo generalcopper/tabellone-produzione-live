@@ -18,10 +18,19 @@ export function plan(ddt,{finishedProducts=[],finishedProductCategories=[],produ
   for(const c of finishedProductCategories)cats.set(norm(c.key||c.id),c);
   for(const p of products)prods.set(norm(p.code),p);
   for(const c of categories)rawCats.set(norm(c.key||c.id),c);
+  // Report all missing catalogue codes together; names and counterparties stay out of diagnostics.
+  const missing=new Map();
+  for(const [index,row] of ddt.rows.entries()){
+    const k=norm(row.code);if(!k||fps.has(k))continue;
+    const item=missing.get(k)||{code:text(row.code),units:[],rowNumbers:[]};
+    const uom=norm(row.uom);if(uom&&!item.units.includes(uom))item.units.push(uom);
+    item.rowNumbers.push(index+1);missing.set(k,item);
+  }
+  const missingProducts=[...missing.values()];
   const agent=isAgenti(ddt.warehouse), needs=new Map(),approvedNeeds=new Map(),legacyNeeds=new Map(),consumptionPolicies=new Map();
   for(const row of ddt.rows){
     if(!text(row.code)){if(skipNoCode)continue;return fail('Riga senza codice articolo');}
-    const fp=fps.get(norm(row.code));if(!fp)return fail('Prodotto finito da configurare',{code:row.code});
+    const fp=fps.get(norm(row.code));if(!fp)return fail('Prodotto finito da configurare',{code:row.code,reasonCode:'missing-finished-products',missingProducts});
     const cat=cats.get(norm(fp.categoryKey||fp.category||fp.catKey||fp.categoryId));
     const cb=cat&&(cat.bom||cat.components||cat.distintaBase),fb=fp.components||fp.bom||fp.distintaBase;
     const baseBom=Array.isArray(cb)&&cb.length?cb:Array.isArray(fb)?fb:[];
@@ -37,8 +46,12 @@ export function plan(ddt,{finishedProducts=[],finishedProductCategories=[],produ
     if(agent){const k=norm(row.code),it=needs.get(k)||{code:text(row.code),name:text(fp.name||row.desc||row.code),uom:text(fp.uom||row.uom||'pz'),qty:0};it.qty+=count;needs.set(k,it);continue;}
     const bom=policy?policy.components:baseBom;let valid=0;
     for(const c of bom){
-      const code=text(c.code),k=norm(code);if(!code||fps.has(k)){if(policy&&!legacy)return fail('Componente della regola non disponibile',{code,reasonCode:'consumption-policy-component'});continue;}
-      const p=prods.get(k),macro=norm(rawCats.get(norm(p?.category))?.macro);
+      const code=text(c.code),k=norm(code),p=prods.get(k),rawCategory=rawCats.get(norm(p?.category));
+      const macro=norm(rawCategory?.macro||rawCategory?.macroGroup||rawCategory?.group)||(rawCategory?(norm(rawCategory.key||rawCategory.id)==='materie_prime'?'materie_prime':'imballaggi'):'');
+      // A component may also be sold separately. Its explicit inventory category
+      // determines the ledger; being sellable must not silently remove it from a BOM.
+      const inventoryComponent=!!p&&!!rawCategory&&['materie_prime','imballaggi'].includes(macro);
+      if(!code||(fps.has(k)&&!inventoryComponent)){if(policy&&!legacy)return fail('Componente della regola non disponibile',{code,reasonCode:'consumption-policy-component'});continue;}
       if((policy&&!legacy&&!p)||(macro && !['materie_prime','imballaggi'].includes(macro))){if(policy&&!legacy)return fail('Componente della regola non disponibile',{code,reasonCode:'consumption-policy-component'});continue;}
       const per=policy&&!legacy?c.qty:compQtyPerUnit(c);if(!Number.isFinite(per)||per<=0)continue;valid++;
       const target=legacy?legacyNeeds:policy?approvedNeeds:needs,group=policy&&!legacy?JSON.stringify([norm(row.code),policy.id,k]):k;
