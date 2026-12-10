@@ -1,0 +1,28 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {initializeApp,deleteApp} from 'firebase-admin/app';import {getFirestore} from 'firebase-admin/firestore';
+import {HubStore} from './store.mjs';import {reconcileMissingComponents} from './reconcile-components.mjs';import {buildBalances,PROTOCOL,BALANCES} from './stock-core.mjs';import {bomSignature} from './consumption-policy.mjs';
+if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8086')throw Error('Local emulator required');
+const projectId='demo-general-copper-reconcile',app=initializeApp({projectId}),db=getFirestore(app),store=new HubStore(db),key='1__2026-12-04';
+const bom=[{code:'BOTTLE',qty:1,uom:'pz'},{code:'CAP',qty:1,uom:'pz'},{code:'BOX',qty:1/12,uom:'pz'}],spec={key,expectedXmlHash:'x',expectedOperationId:'original',expectedDelta:{BOTTLE:24,CAP:24}};
+async function seed(){
+ assert((await fetch('http://127.0.0.1:8086/emulator/v1/projects/'+projectId+'/databases/(default)/documents',{method:'DELETE'})).ok);
+ const b=db.batch(),old={code:'BOX',qty:2,type:'OUT',date:'2026-12-04',warehouse:'cerea',source:'DaneaXML',operationId:'original',daneaDdtKey:key};
+ const ddt={key,date:'2026-12-04',number:'1',xmlHash:'x',warehouse:'Produzione',rows:[{code:'ITEM',qty:24,uom:'lt'}]};
+ const context={inventoryMovements:[...bom.map(c=>({code:c.code,type:'IN',qty:1000,warehouse:'cerea'})),old],finishedInventoryMovements:[]};
+ b.set(db.doc(PROTOCOL),{version:1,enabled:true,ready:true,workerOwnsDdt:true,revision:1});
+ b.set(store.control,{importEnabled:true,workerOwnsDdt:true,stockSafetyValidated:true,cutoverDate:'2026-12-04',source:{exportedAt:new Date().toISOString()}});
+ b.set(store.col('finishedProducts').doc('item'),{code:'ITEM',uom:'lt',categoryKey:'one',ddtConsumption:{version:2,mode:'legacy-nearest',approved:true,approvedBy:'owner',approvedAt:'2026-12-04',productUom:'lt',inputUoms:['lt'],categoryKey:'one',bomSource:'category',sourceBomHash:bomSignature(bom),evidence:{sourceSha:'verified'}}});
+ b.set(store.col('finishedProductCategories').doc('one'),{key:'one',bom});b.set(store.col('categories').doc('pack'),{key:'pack',macro:'imballaggi'});
+ for(const c of bom){b.set(store.col('products').doc(c.code),{code:c.code,category:'pack'});b.set(store.col('finishedProducts').doc(c.code),{code:c.code,categoryKey:'single'});}
+ b.set(store.col('inventoryMovements').doc('old-box'),old);b.set(store.col('daneaDdts').doc(key),ddt);b.set(store.col('hubDdtState').doc(key),{key,status:'completed'});
+ b.set(store.col('daneaDdtCompleted').doc(key),{...ddt,autoDischarge:true,allocations:[{code:'BOX',qty:2,uom:'pz'}],movementIds:['old-box'],finishedMovementIds:[],operationId:'original'});
+ b.set(store.col('hubDdtOperations').doc('original'),{key,action:'complete',movementIds:['old-box']});for(const [id,value]of buildBalances(context))b.set(db.collection(BALANCES).doc(id),value);await b.commit();
+}
+const run=options=>reconcileMissingComponents(store,spec,{sourceSha:'tested',...options});
+test('guarded correction of omitted components',{timeout:90000},async t=>{
+ await t.test('dry run makes no writes',async()=>{await seed();assert.equal((await run()).dryRun,true);assert.equal((await store.col('inventoryMovements').get()).size,1);assert.equal((await store.col('hubDdtReconciliations').get()).size,0);});
+ await t.test('concurrent retries add exactly two movements and keep original records intact',async()=>{await seed();const before=(await store.col('inventoryMovements').doc('old-box').get()).data();const r=await Promise.all(Array.from({length:6},()=>run({dryRun:false})));assert.equal(r.filter(x=>x.alreadyReconciled).length,5);assert.equal((await store.col('inventoryMovements').get()).size,3);assert.deepEqual((await store.col('inventoryMovements').doc('old-box').get()).data(),before);assert.equal((await store.col('hubDdtReconciliations').get()).size,1);assert.equal((await store.col('hubDdtConfigurationBackups').get()).size,1);assert.equal((await store.col('daneaDdtCompleted').doc(key).get()).data().movementIds.length,3);assert.equal((await store.col('hubDdtOperations').get()).size,1);assert.equal((await db.doc(PROTOCOL).get()).data().revision,2);});
+ await t.test('precommit interruption rolls back every adjustment and can be retried',async()=>{await seed();const native=db.runTransaction.bind(db);db.runTransaction=(cb,...args)=>native(async tx=>{await cb(tx);throw Error('Injected failure');},...args);try{await assert.rejects(run({dryRun:false}),/Injected/);}finally{db.runTransaction=native;}assert.equal((await store.col('inventoryMovements').get()).size,1);assert.equal((await store.col('hubDdtConfigurationBackups').get()).size,0);assert.equal((await run({dryRun:false})).ok,true);});
+ await t.test('changed source, historical acknowledgement and mismatched correction stay blocked',async()=>{for(const modify of [()=>store.col('daneaDdts').doc(key).update({xmlHash:'changed'}),()=>store.col('hubDdtState').doc(key).update({historyAcknowledgement:{version:1}}),()=>store.col('daneaDdts').doc(key).update({rows:[{code:'ITEM',qty:30,uom:'lt'}]})]){await seed();await modify();await assert.rejects(run({dryRun:false}));assert.equal((await store.col('inventoryMovements').get()).size,1);}});
+ await t.test('stock shortage cannot create partial corrections',async()=>{await seed();const balances=await db.collection(BALANCES).get();const b=db.batch();for(const d of balances.docs)if(d.data().code==='CAP')b.update(d.ref,{quantityMilli:23000});await b.commit();await assert.rejects(run({dryRun:false}));assert.equal((await store.col('inventoryMovements').get()).size,1);assert.equal((await store.col('hubDdtReconciliations').get()).size,0);});
+});
+test.after(async()=>{await db.terminate();await deleteApp(app);});
