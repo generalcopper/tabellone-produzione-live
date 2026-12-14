@@ -1,5 +1,6 @@
 import {FieldValue} from 'firebase-admin/firestore';
 import {digest,plan} from './planner.mjs';
+import {packagingKey,packagingPlan} from './uncoded-packaging.mjs';
 import {blockedDetails,failureSignature} from './consumption-policy.mjs';
 import {applyGuarded,assertProtocol,loadPlanningContext} from './stock-admin.mjs';
 const stamp=()=>FieldValue.serverTimestamp();
@@ -74,7 +75,7 @@ export class HubStore{
       tx.set(this.control,{...extra,source,lastError:null},{merge:true});
     });
   }
-  async complete(key,{actor='hub-ddt-service',discharge=true,skipNoCode=false,reviewed=false,expectedHash,automatic=false}={}){
+  async complete(key,{actor='hub-ddt-service',discharge=true,skipNoCode=false,reviewed=false,expectedHash,automatic=false,sourceProof}={}){
     const id=encodeURIComponent(key),cacheRef=this.col('daneaDdts').doc(id),doneRef=this.col('daneaDdtCompleted').doc(id),stateRef=this.col('hubDdtState').doc(id);
     return this.db.runTransaction(async tx=>{
       const [configSnap,cache,done,state]=await tx.getAll(this.control,cacheRef,doneRef,stateRef),cfg=configSnap.data()||{};
@@ -89,7 +90,12 @@ export class HubStore{
       if(['review','reopened'].includes(state.data()?.status)&&(!reviewed||automatic))return {ok:false,reason:state.data().reason||'Verifica manuale necessaria'};
       if(!sourceRecent(cfg.source))return {ok:false,reason:'Lettura Danea non recente: scarico sospeso'};
       const context=await loadPlanningContext(tx,this.db,this.org);
-      const result=plan(ddt,context,{discharge,skipNoCode});
+      const eligible=automatic && discharge && !skipNoCode && cfg.uncodedPackaging?.enabled===true &&
+        ['pending','blocked'].includes(state.data()?.status) && state.data().xmlHash===ddt.xmlHash &&
+        state.data().sourceId===ddt.sourceId && packagingKey(ddt)===cfg.uncodedPackaging.match;
+      const matched=eligible?packagingPlan(ddt,context,cfg,sourceProof?.(key)):null;
+      const result=matched??plan(ddt,context,{discharge,skipNoCode});
+      const packaging=result.packaging?{packaging:result.packaging}:{};
       if(!result.ok){
         const signature=failureSignature(ddt,result,context,protocol.revision);
         if(state.data()?.status!=='blocked'||state.data()?.failureSignature!==signature)tx.set(stateRef,{key,status:'blocked',reason:result.reason,code:result.code||'',required:result.required??null,available:result.available??null,diagnostic:blockedDetails(result,ddt),failureSignature:signature,retryRevision:protocol.revision,lastAttemptAt:stamp(),updatedAt:stamp()},{merge:true});
@@ -101,8 +107,8 @@ export class HubStore{
       const opRef=this.col('hubDdtOperations').doc(operation),prior=await tx.getAll(opRef,...writes.map(x=>x.ref));
       if(prior.some(s=>s.exists))throw Error('Riferimenti di scarico già presenti: verifica necessaria, nessun movimento riscritto');
       const {hash,...fields}=ddt;
-      writes.push(set(doneRef,{...fields,xmlHash:ddt.xmlHash,allocations:result.allocations,finishedAllocations:result.finishedAllocations,movementIds,finishedMovementIds,autoDischarge:result.autoDischarge,...(result.consumptionPolicies?{consumptionPolicies:result.consumptionPolicies}:{}),operationId:operation,createdAt:stamp(),createdBy:actor}));
-      writes.push(set(opRef,{key,xmlHash:ddt.xmlHash,action:'complete',...(result.consumptionPolicies?{consumptionPolicies:result.consumptionPolicies}:{}),movementIds,finishedMovementIds,actor,createdAt:stamp()}));
+      writes.push(set(doneRef,{...fields,xmlHash:ddt.xmlHash,allocations:result.allocations,finishedAllocations:result.finishedAllocations,movementIds,finishedMovementIds,autoDischarge:result.autoDischarge,...packaging,...(result.consumptionPolicies?{consumptionPolicies:result.consumptionPolicies}:{}),operationId:operation,createdAt:stamp(),createdBy:actor}));
+      writes.push(set(opRef,{key,xmlHash:ddt.xmlHash,action:'complete',...packaging,...(result.consumptionPolicies?{consumptionPolicies:result.consumptionPolicies}:{}),movementIds,finishedMovementIds,actor,createdAt:stamp()}));
       writes.push(set(stateRef,{key,status:'completed',reason:'',code:'',required:null,available:null,diagnostic:null,failureSignature:null,completionSequence:sequence+1,lastAttemptAt:stamp(),updatedAt:stamp()},true));
       writes.push(set(this.control,{lastCompletedAt:stamp()},true));
       await applyGuarded(tx,this.db,writes);
