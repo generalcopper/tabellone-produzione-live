@@ -1,3 +1,4 @@
+import {restoreILPTotalsImport} from './warehouse-ilovepaghe-compat.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -8,6 +9,7 @@ const patches=[["s=o.filter(e=>e.st===`down`||e.st===`warn`),c=o.filter(e=>e.st=
 // Exact inverse of the authorized binary General Copper service presentation.
 export function restoreGeneralCopperGlobal(bundle){
  if(!bundle.includes('ServiceMonitorDetails.General'))return bundle;
+ bundle=restoreILPTotalsImport(bundle);
  assert.equal(sha(readFileSync(new URL('../public/minimal-originale/warehouse-assets/warehouse-service-monitors.js',import.meta.url))),GLOBAL_MODULE);
  for(const [before,after] of [...patches].reverse()){
   assert.equal(bundle.split(after).length,2,'Global General Copper hook missing or duplicated');
