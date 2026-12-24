@@ -59,14 +59,19 @@ export function createILPCockpit(React) {
   };
 
   // Full table on demand (same dialog style as the other cockpit details).
-  function Details({data, rows, employees, today, onClose}) {
+  function Details({data, rows, totals, platformSummary, today, onClose}) {
     const ref = React.useRef(null);
     React.useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); return () => d?.close(); }, []);
     return h('dialog', {ref, className: 'dialog dialog-wide ilp-dialog', onCancel: onClose, onClick: e => e.target === e.currentTarget && onClose()},
       h('header', {className: 'dialog-head'},
         h('div', null, h('span', {className: 'dialog-kicker'}, 'iLovePaghe · lettura ' + clock(data.generatedAt)), h('h2', null, 'Aziende e cedolini')),
         h('button', {type: 'button', className: 'dialog-close', onClick: onClose, 'aria-label': 'Chiudi'}, '×')),
-      h('p', {className: 'dialog-note'}, number(data.activeCompanies) + ' aziende attive · ' + number(data.activeAccounts) + ' abbonamenti attivi · rubrica abilitata · ' + number(employees) + ' dipendenti delle aziende in classifica.'),
+      h('p', {className: 'dialog-note'}, totals
+        ? number(totals.totalCompanies) + ' aziende totali · ' + number(data.activeAccounts) + ' abbonamenti attivi (demo inclusa) · ' +
+          number(totals.totalEmployees) + ' dipendenti unici, di cui ' + number(totals.directoryEmployees) + ' in rubrica e ' +
+          number(totals.totalEmployees - totals.directoryEmployees) + ' presenti solo negli invii storici.'
+        : 'Totali storici non disponibili.'),
+      h('p', {className: 'dialog-note'}, platformSummary),
       h('div', {className: 'table-scroll'}, h('table', {className: 'data-table'},
         h('thead', null, h('tr', null, h('th', {scope: 'col'}, 'Azienda'), h('th', {scope: 'col'}, 'Dipendenti'), h('th', {scope: 'col'}, 'Cedolini oggi'), h('th', {scope: 'col'}, 'Destinatari oggi'))),
         h('tbody', null, rows.map(r => h('tr', {key: r.id},
@@ -74,7 +79,7 @@ export function createILPCockpit(React) {
           h('td', null, number(r.employees)),
           h('td', null, r.today ? h('strong', null, number(r.today.sends)) : today ? '0' : '—'),
           h('td', null, r.today ? number(r.today.employees) : today ? '0' : '—')))))),
-      h('p', {className: 'dialog-foot'}, [data.definitions?.employees, data.definitions?.sent].filter(Boolean).join(' · ') || 'Firebase · sola lettura · aggiornamento ogni 15 minuti.'));
+      h('p', {className: 'dialog-foot'}, [data.definitions?.history, data.definitions?.sent].filter(Boolean).join(' · ') || 'Firebase · sola lettura · aggiornamento ogni 15 minuti.'));
   }
 
   return function ILPCockpit({user,now=Date.now()}) {
@@ -103,12 +108,21 @@ export function createILPCockpit(React) {
       document.addEventListener('visibilitychange',visible);
       return ()=>{active=false;controller?.abort();clearInterval(timer);document.removeEventListener('visibilitychange',visible);};
     },[user]);
-    const stale=error||!!data&&Date.parse(data.expiresAt)<now, today=!!data&&data.date===day(now);
+    const history=data?.subscriptionHistory;
+    const totals=history && Array.isArray(history.companies) && history.companies.length===history.totalCompanies &&
+      history.companies.every(c=>Number.isInteger(c.employees)&&c.employees>=0) &&
+      history.companies.reduce((n,c)=>n+c.employees,0)===history.totalEmployees &&
+      Number.isInteger(history.directoryEmployees) && history.directoryEmployees>=0 && history.directoryEmployees<=history.totalEmployees
+      ? history : null;
+    const stale=error||!!data&&(!totals||Date.parse(data.expiresAt)<now), today=!!data&&data.date===day(now);
     const platforms=data?.userPlatforms?.state==='ok'?data.userPlatforms:null;
     const platformsText='Android '+number(platforms?.android)+' · iOS '+number(platforms?.ios)+' · Web '+number(platforms?.web);
-    const platformsTitle=(stale?'Ultimo aggiornamento non riuscito · dati dell’ultima lettura. ':'')+(platforms?'Utenti per ultima piattaforma rilevata; account demo esclusi. Non rilevata: '+number(platforms.unknown)+'.':'Conteggi per piattaforma non disponibili.')+' Firebase · sola lettura · ogni 15 min';
-    const employees=data?.companies.reduce((total,company)=>total+company.employees,0);
-    const rows = data ? rowsOf(data, today) : [];
+    const platformSummary=platforms
+      ? number(platforms.total)+' utenti registrati · '+number(platforms.android+platforms.ios)+' su app · '+number(platforms.web)+' su Web · '+number(platforms.unknown)+' con piattaforma non rilevata. Ogni utente conta una sola volta, in base all’ultimo accesso rilevato. Account demo esclusi.'
+      : 'Conteggi per piattaforma non disponibili.';
+    const platformsTitle=(stale?'Ultima lettura disponibile. ':'')+platformSummary;
+    const activeText=data?number(data.activeAccounts)+' abbonamenti attivi':'Collegamento a Firebase…';
+    const rows = data ? rowsOf({...data, companies:totals?.companies ?? []}, today) : [];
     const sentCompanies = today ? data.todayCompanies.length : 0;
     const top = Math.max(1, ...rows.map(r => r.employees ?? 0));
     const [details, setDetails] = React.useState(false);
@@ -160,7 +174,7 @@ export function createILPCockpit(React) {
 
     const tone = !data ? (error ? 'warn' : 'unknown') : stale ? 'warn' : 'ok';
     const status = !data ? (error ? 'Da aggiornare' : 'Collegamento…') : stale ? 'Da aggiornare' : 'Sola lettura';
-    const kpi = (value, label, sub, title, detailsLink = false) => h('div', {title}, h('span', null, detailsLink && data && level > 0 ? h('button', {type:'button',className:'link',onClick:()=>setDetails(true),'aria-label':'Tutte le aziende e gli invii di oggi'}, label + ' ↗') : label), h('strong', null, value), h('small', null, sub));
+    const kpi = (value, label, sub, title, detailsLink = false) => h('div', {title}, h('span', null, detailsLink && data && level > 0 ? h('button', {type:'button',className:'link',onClick:()=>setDetails(true),'aria-label':'Tutte le aziende e gli invii di oggi'}, label + ' ↗') : label), h('strong', null, value), h('small', {style:{whiteSpace:'normal',lineHeight:1.2}}, sub));
     const levels = level ? ' ' + Array.from({length: level}, (_, i) => 'ilp-l' + (i + 1)).join(' ') : '';
 
     return h('section',{className:'card ilp ilp-cockpit'+levels, ref:cardRef, 'aria-label':'Cockpit iLovePaghe'},
@@ -168,8 +182,8 @@ export function createILPCockpit(React) {
         h('h3',null,'iLovePaghe'),
         h('div',{className:'card-meta'},h('button',{type:'button',className:'ilp-ledwall-button',disabled:!user,onClick:()=>setLedwall(true),'aria-label':'Monitoraggio LED wall'},'LED wall'),h('span',{className:'state tone-'+tone},h('i',{'aria-hidden':'true'}),status))),
       h('div',{className:'ilp-kpis'},
-        kpi(data?number(data.activeCompanies):'—','Aziende attive',data?number(data.activeAccounts)+' abbonamenti attivi':'Collegamento a Firebase…',data?number(data.activeAccounts)+' abbonamenti attivi · rubrica abilitata':undefined, true),
-        kpi(data?number(employees):'—','Dipendenti','aziende in classifica',data?.definitions?.employees ?? 'Dipendenti delle aziende in classifica'),
+        kpi(number(totals?.totalCompanies),'Aziende totali',activeText,data?activeText+' (demo inclusa). '+(data.definitions?.history ?? ''):undefined,true),
+        kpi(number(totals?.totalEmployees),'Dipendenti',totals?number(totals.directoryEmployees)+' in rubrica':'—',data?.definitions?.history),
         h('div',{className:'ilp-kpi-today'+(today&&data.sentToday>0?' is-sent':''),title:(data?.definitions?.sent?data.definitions.sent+' · ':'')+(today&&sentCompanies?'Invii riusciti · '+number(data.recipientsToday)+' destinatari':today?'Nessun invio riuscito registrato oggi.':'In attesa dei dati di oggi')},
           h('span',null,'Cedolini inviati oggi'),
           h('strong',null,today?number(data.sentToday):'—'),
@@ -178,7 +192,7 @@ export function createILPCockpit(React) {
         ...[['android','Android'],['ios','iOS'],['web','Web']].map(([key,label])=>h('div',{key},h('span',null,label),h('strong',null,number(platforms?.[key]))))),
       h('h4',{className:'subhead'},
         data ? h('button',{type:'button',className:'link',onClick:()=>setDetails(true),'aria-label':'Tutte le aziende e gli invii di oggi'},'Aziende per dipendenti ',h('span',{'aria-hidden':'true'},'↗')) : h('span',null,'Aziende per dipendenti'),
-        h('span',null,data?number(data.companies.length)+(data.companies.length===1?' azienda':' aziende')+(pages>1?' · pagina '+(page+1)+' di '+pages:''):'')),
+        h('span',null,data?number(totals?.totalCompanies)+(totals?.totalCompanies===1?' azienda':' aziende')+(pages>1?' · pagina '+(page+1)+' di '+pages:''):'')),
       h('ol',{className:'ilp-list'+(sentCompanies?' has-sent':''),ref:listRef,style:{'--ilp-rows':rows.length},'aria-label':'Aziende ordinate per numero di dipendenti'},
         shown.map((r,i)=>h('li',{className:'ilp-row'+(r.today?' is-sent':''),key:r.id+':'+page,'data-row':true,style:{'--i':i},
             title:r.name+(r.employees===null?'':' · '+number(r.employees)+' dipendenti')+(r.today?' · oggi '+number(r.today.sends)+' cedolini a '+number(r.today.employees)+' dipendenti':'')},
@@ -191,7 +205,7 @@ export function createILPCockpit(React) {
       h('footer',{className:'card-foot'},
         h('span',stale?{className:'ilp-stale',role:'status'}:null,stale?'Ultimo aggiornamento non riuscito · dati dell’ultima lettura':'Firebase · sola lettura · ogni 15 min'),
         h('span',null,'Lettura '+clock(data?.generatedAt))),
-      details&&data&&h(Details,{data,rows,employees,today,onClose:()=>setDetails(false)}),
+      details&&data&&h(Details,{data,rows,totals,platformSummary,today,onClose:()=>setDetails(false)}),
       ledwall&&h(LedwallMonitor,{user,onClose:()=>setLedwall(false)})
     );
   };
