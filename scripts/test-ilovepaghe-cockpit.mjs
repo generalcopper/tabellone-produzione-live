@@ -6,8 +6,8 @@ const {chromium,webkit}=await import(process.env.PLAYWRIGHT_MODULE || 'playwrigh
 const original=process.env.ILP_FIXTURE?JSON.parse(await readFile(process.env.ILP_FIXTURE,'utf8')).result:{
  version:1,state:'ok',activeAccounts:18,activeCompanies:1,companies:[{id:'one',name:'Current',employees:4}],
  sentToday:3,recipientsToday:2,todayCompanies:[{id:'c0',name:'Impresa 1',sends:2,employees:1},{id:'free',name:'Solo prova',sends:1,employees:1}],
- subscriptionHistory:{totalCompanies:32,totalEmployees:799,directoryEmployees:777,
-   companies:Array.from({length:32},(_,i)=>({id:'c'+i,name:'Impresa '+(i+1),employees:i===31?24:25}))}
+ subscriptionHistory:{totalCompanies:32,totalEmployees:777,directoryEmployees:777,
+   companies:Array.from({length:32},(_,i)=>({id:'c'+i,name:'Impresa '+(i+1),employees:i<9?25:24}))}
 };
 const root=resolve('public'),origin='https://tabellone-produzione-liv-e313e.firebaseapp.com';
 const now=Date.now(),iso=d=>new Date(now+d).toISOString();
@@ -30,7 +30,7 @@ bundle=bundle.replace(mount,'var __fixtureUser={getIdToken:async()=>"fixture-tok
 const mobileWebKit=process.env.TEST_BROWSER==='webkit';
 const browser=await (mobileWebKit?webkit.launch({headless:true}):chromium.launch({headless:true,channel:'chrome'})),results=[];
 try {
- for(const scenario of ['normal','alerts','stale','error','platform-error','legacy']) {
+ for(const scenario of ['normal','alerts','stale','error','platform-error','legacy','old-totals']) {
   const sec=structuredClone(security),snapshot=structuredClone(data);
   if(scenario==='alerts'){
    sec.state='down';
@@ -52,7 +52,7 @@ try {
     if(url.pathname==='/v1/control-center/ilovepaghe'){
      assert.equal(route.request().method(),'GET');
      assert.equal(route.request().headers().authorization,'Bearer fixture-token');requests++;
-     return route.fulfill({status:scenario==='error'?503:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({...fixture,...scenario==='legacy'?{subscriptionHistory:undefined}:{},...scenario==='stale'?{expiresAt:iso(-1)}:{},...scenario==='platform-error'?{userPlatforms:{state:'unavailable'}}:{}})});
+     return route.fulfill({status:scenario==='error'?503:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({...fixture,...scenario==='legacy'?{subscriptionHistory:undefined}:{},...scenario==='old-totals'?{subscriptionHistory:{...hist,directoryEmployees:hist.totalEmployees-1}}:{},...scenario==='stale'?{expiresAt:iso(-1)}:{},...scenario==='platform-error'?{userPlatforms:{state:'unavailable'}}:{}})});
     }
     if(url.origin!==origin)return route.fulfill({status:404,body:''});
     const name=resolve(root,'.'+url.pathname);assert.ok(name.startsWith(root+'/'));
@@ -66,12 +66,12 @@ try {
    await page.waitForFunction(()=>{const t=document.querySelector('.ilp-cockpit .state')?.textContent;return t&&t!=='Collegamento…';});
    await page.evaluate(()=>document.fonts.ready);
    await page.waitForFunction(()=>document.querySelector('.shell'));
-   if(!['error','legacy'].includes(scenario)){
+   if(!['error','legacy','old-totals'].includes(scenario)){
     const header=page.locator('.ilp-cockpit > .ilp-kpis').first();
     assert.deepEqual(await header.locator('strong').allTextContents(),[hist.totalCompanies,employeeCount,fixture.sentToday].map(n=>n.toLocaleString('it-IT')));
     assert.match(await header.locator('span').first().textContent(),/Aziende totali/);
-    assert.deepEqual((await header.locator('small').allTextContents()).slice(0,2),[fixture.activeAccounts+' abbonamenti attivi',hist.directoryEmployees+' in rubrica']);
-   } else if(scenario==='legacy'){
+    assert.deepEqual((await header.locator('small').allTextContents()).slice(0,2),[fixture.activeAccounts+' abbonamenti attivi','presenti in rubrica']);
+   } else if(scenario==='legacy'||scenario==='old-totals'){
     assert.equal(await page.locator('.ilp-kpis strong').first().textContent(),'—');
     assert.equal(await page.locator('.ilp-kpis strong').nth(1).textContent(),'—');
     assert.match(await page.locator('.ilp-cockpit .state').textContent(),/Da aggiornare/);
@@ -117,13 +117,16 @@ try {
    }
    const details=page.getByRole('button',{name:'Tutte le aziende e gli invii di oggi'});
    if(scenario!=='error')assert.ok(await details.isVisible(),'Full company table must remain accessible');
-   if(!['error','legacy'].includes(scenario)&&await details.isVisible()){
+   if(!['error','legacy','old-totals'].includes(scenario)&&await details.isVisible()){
     await details.click();await page.locator('.ilp-dialog[open]').waitFor();
     assert.ok(await page.locator('.ilp-dialog tbody tr').count()>=hist.companies.length);
     assert.match(await page.locator('.ilp-dialog').textContent(),/Cedolini oggi.*Destinatari oggi/s);
     const note=await page.locator('.ilp-dialog .dialog-note').first().textContent();
     assert.ok(note.includes(hist.totalCompanies+' aziende totali')&&note.includes(fixture.activeAccounts+' abbonamenti attivi (demo inclusa)'));
-    assert.ok(note.includes((hist.totalEmployees-hist.directoryEmployees)+' presenti solo negli invii storici'));
+    assert.ok(note.includes(hist.directoryEmployees+' dipendenti presenti in rubrica.'));
+    assert.doesNotMatch(note,/solo negli invii storici/);
+    const counts=await page.locator('.ilp-dialog tbody tr td:first-of-type').allTextContents();
+    assert.equal(counts.reduce((sum,n)=>sum+Number(n.replace(/\D/g,'')),0),hist.directoryEmployees);
     if(scenario!=='platform-error')assert.match(await page.locator('.ilp-dialog').textContent(),/266 utenti registrati.*83 su app.*97 con piattaforma non rilevata/);
     const first=page.locator('.ilp-dialog tbody tr').first();assert.match(await first.textContent(),new RegExp(hist.companies[0].name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Dialog must not widen the page');

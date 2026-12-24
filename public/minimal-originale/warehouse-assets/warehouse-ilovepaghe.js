@@ -68,8 +68,7 @@ export function createILPCockpit(React) {
         h('button', {type: 'button', className: 'dialog-close', onClick: onClose, 'aria-label': 'Chiudi'}, '×')),
       h('p', {className: 'dialog-note'}, totals
         ? number(totals.totalCompanies) + ' aziende totali · ' + number(data.activeAccounts) + ' abbonamenti attivi (demo inclusa) · ' +
-          number(totals.totalEmployees) + ' dipendenti unici, di cui ' + number(totals.directoryEmployees) + ' in rubrica e ' +
-          number(totals.totalEmployees - totals.directoryEmployees) + ' presenti solo negli invii storici.'
+          number(totals.directoryEmployees) + ' dipendenti presenti in rubrica.'
         : 'Totali storici non disponibili.'),
       h('p', {className: 'dialog-note'}, platformSummary),
       h('div', {className: 'table-scroll'}, h('table', {className: 'data-table'},
@@ -112,7 +111,7 @@ export function createILPCockpit(React) {
     const totals=history && Array.isArray(history.companies) && history.companies.length===history.totalCompanies &&
       history.companies.every(c=>Number.isInteger(c.employees)&&c.employees>=0) &&
       history.companies.reduce((n,c)=>n+c.employees,0)===history.totalEmployees &&
-      Number.isInteger(history.directoryEmployees) && history.directoryEmployees>=0 && history.directoryEmployees<=history.totalEmployees
+      Number.isInteger(history.directoryEmployees) && history.directoryEmployees>=0 && history.directoryEmployees===history.totalEmployees
       ? history : null;
     const stale=error||!!data&&(!totals||Date.parse(data.expiresAt)<now), today=!!data&&data.date===day(now);
     const platforms=data?.userPlatforms?.state==='ok'?data.userPlatforms:null;
@@ -183,7 +182,7 @@ export function createILPCockpit(React) {
         h('div',{className:'card-meta'},h('button',{type:'button',className:'ilp-ledwall-button',disabled:!user,onClick:()=>setLedwall(true),'aria-label':'Monitoraggio LED wall'},'LED wall'),h('span',{className:'state tone-'+tone},h('i',{'aria-hidden':'true'}),status))),
       h('div',{className:'ilp-kpis'},
         kpi(number(totals?.totalCompanies),'Aziende totali',activeText,data?activeText+' (demo inclusa). '+(data.definitions?.history ?? ''):undefined,true),
-        kpi(number(totals?.totalEmployees),'Dipendenti',totals?number(totals.directoryEmployees)+' in rubrica':'—',data?.definitions?.history),
+        kpi(number(totals?.directoryEmployees),'Dipendenti',totals?'presenti in rubrica':'—',data?.definitions?.history),
         h('div',{className:'ilp-kpi-today'+(today&&data.sentToday>0?' is-sent':''),title:(data?.definitions?.sent?data.definitions.sent+' · ':'')+(today&&sentCompanies?'Invii riusciti · '+number(data.recipientsToday)+' destinatari':today?'Nessun invio riuscito registrato oggi.':'In attesa dei dati di oggi')},
           h('span',null,'Cedolini inviati oggi'),
           h('strong',null,today?number(data.sentToday):'—'),
